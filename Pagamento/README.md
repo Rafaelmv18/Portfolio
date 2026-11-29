@@ -1,28 +1,21 @@
 # Pagamentos com Idempotência
 
-API de pagamentos que garante que **um mesmo pagamento nunca seja cobrado duas vezes**, mesmo com
-clique duplo no botão "Pagar", retry automático, queda de internet ou refresh da página.
+[![Testes](https://github.com/Rafaelmv18/Portfolio/actions/workflows/pagamento-testes.yml/badge.svg)](https://github.com/Rafaelmv18/Portfolio/actions/workflows/pagamento-testes.yml)
 
-> 🚧 **Em desenvolvimento.** O ambiente (Laravel + PostgreSQL + Docker) está pronto. As rotas da API
-> estão sendo construídas com TDD, um passo por vez (veja [Roadmap](#roadmap)).
+API de pagamentos que garante que **um mesmo pagamento nunca seja cobrado duas vezes**, mesmo com
+clique duplo no botão "Pagar", retry automático, queda de internet ou timeout do gateway.
 
 ## O problema
 
-Imagine que o cliente clica em "Pagar", a requisição chega ao servidor e o cartão é cobrado, mas a
-resposta se perde no caminho (a internet caiu, por exemplo). O cliente não sabe se deu certo e tenta
-de novo. Sem nenhum cuidado, o servidor cobra **duas vezes**.
+O cliente clica em "Pagar", a requisição chega ao servidor e o cartão é cobrado, mas a resposta se
+perde no caminho (a internet caiu, por exemplo). O cliente não sabe se deu certo e tenta de novo.
+Sem nenhum cuidado, o servidor cobra **duas vezes**.
 
-## A solução: Idempotency-Key
+## Como funciona
 
-Toda tentativa de pagamento nasce no cliente com uma **chave única (UUID)**, enviada no header
-`Idempotency-Key`. O servidor usa essa chave como **chave primária** de uma tabela de controle:
-
-- **Primeira vez** com a chave → processa o pagamento e **guarda a resposta**.
-- **Mesma chave de novo** → não processa outra vez, devolve **exatamente a mesma resposta** salva
-  (com o header `Idempotent-Replayed: true`).
-- **Mesma chave com outro corpo** → `422`: a chave não pode ser reaproveitada para outro pagamento.
-- **Duas requisições com a mesma chave ao mesmo tempo** → a PK do PostgreSQL só deixa uma passar,
-  a outra recebe `409`.
+Toda tentativa de pagamento é enviada com uma **chave única (UUID)** no header `Idempotency-Key`.
+A mesma tentativa, se repetida, usa a **mesma** chave. O servidor registra cada chave na tabela
+`requisicoes_idempotentes`, em que a chave é a **chave primária**.
 
 ```
 [Cliente] ──POST + Idempotency-Key──► [Servidor] ──mesma chave──► [Gateway (simulado)]
@@ -30,9 +23,190 @@ Toda tentativa de pagamento nasce no cliente com uma **chave única (UUID)**, en
     └──────── resposta (igual sempre) ────┴──► [PostgreSQL]
 ```
 
-Detalhes completos (tabelas, fluxo no servidor, todos os códigos de resposta e estornos) em
-**[ARQUITETURA.md](./ARQUITETURA.md)**. O diagrama visual está em
-[`arquitetura.excalidraw`](./arquitetura.excalidraw) (abra em [excalidraw.com](https://excalidraw.com)).
+### 1. Registrar a chave (sem race condition)
+
+O middleware `GarantirIdempotencia` tenta gravar a chave como `PROCESSANDO` com
+`INSERT ... ON CONFLICT DO NOTHING`. Verificar e gravar acontecem numa operação só, então duas
+requisições com a mesma chave nunca conseguem as duas inserir.
+
+- **Inseriu** (chave nova) → a requisição segue para o processamento.
+- **Não inseriu** (a chave já existia) → é uma repetição (passo 3).
+
+### 2. Processar e guardar o resultado
+
+O servidor valida o corpo, chama o gateway **repassando a mesma chave** e grava o pagamento. Na volta,
+o middleware decide o que fazer com a chave conforme a resposta:
+
+| Resposta | Significado | O que acontece com a chave |
+|---|---|---|
+| `2xx` | deu certo | `CONCLUIDO`, com a resposta inteira guardada |
+| `4xx` | erro **definitivo** (ex.: cartão recusado, corpo inválido) | `FALHOU`, com a resposta guardada: repetir daria o mesmo resultado |
+| `5xx` | erro **temporário** (ex.: timeout no gateway, falha inesperada) | **apagada**: o cliente pode tentar de novo com a mesma chave |
+
+### 3. Responder a uma repetição
+
+| Situação da chave | Resposta |
+|---|---|
+| corpo diferente do original | `422 CHAVE_REUTILIZADA`: a chave não pode ser usada para outro pagamento |
+| `CONCLUIDO` ou `FALHOU` | a **mesma resposta** guardada, idêntica, com o header `Idempotent-Replayed: true` |
+| `PROCESSANDO` há menos de 5 min | `409 EM_PROCESSAMENTO` + `Retry-After`: a primeira ainda está rodando |
+| `PROCESSANDO` há mais de 5 min | a chave está **travada** (o servidor caiu no meio): é retomada e processada de novo |
+
+O corpo é comparado pelo seu SHA-256 (`hash_corpo`), uma "impressão digital" do JSON.
+
+A retomada de uma chave travada usa um `UPDATE` condicional (só altera se ainda estiver `PROCESSANDO`
+e antiga). Se dois retries chegarem juntos, só um consegue assumir a chave; o outro recebe `409`.
+
+### Duas camadas de idempotência
+
+No timeout, não dá para saber se o gateway cobrou ou não. Por isso a chave é liberada e o retry
+chama o gateway de novo **com a mesma chave**. O gateway também é idempotente pela chave: ele
+reconhece a cobrança já feita e devolve o mesmo resultado, sem cobrar outra vez.
+
+```
+1ª tentativa
+  Cliente ──chave X──▶ Servidor ──chave X──▶ Gateway   (cobra e guarda o resultado da chave X)
+                                ◀── ✗ ────            (a resposta se perde: timeout)
+  Cliente ◀── 503 ─── Servidor                         (apaga a chave X)
+
+2ª tentativa (mesma chave)
+  Cliente ──chave X──▶ Servidor ──chave X──▶ Gateway   ("já cobrei a X": mesmo resultado)
+                                ◀── aprovado ─
+  Cliente ◀── 201 ─── Servidor                         (grava a chave X como CONCLUIDO)
+```
+
+Resultado: o gateway foi chamado **2 vezes** e cobrou **1 vez**.
+
+Se a chave for retomada depois de o pagamento já ter sido gravado, o serviço encontra o pagamento
+pela chave e o devolve, em vez de gravar outro.
+
+### Cenários
+
+| Cenário | O que acontece |
+|---|---|
+| Clique duplo no "Pagar" | a segunda requisição recebe `409` (ou a resposta salva, se a primeira já terminou) |
+| A resposta se perdeu e o cliente tenta de novo | a chave está `CONCLUIDO` → recebe a resposta salva, **sem** nova cobrança |
+| Cartão recusado e o cliente tenta de novo | recebe o mesmo `402` salvo, sem chamar o gateway |
+| Timeout no gateway | `503`, chave liberada → o retry aprova sem cobrar duas vezes |
+| O servidor caiu no meio do pagamento | depois de 5 min, o retry retoma a chave travada |
+| Mesma chave com outro valor | `422 CHAVE_REUTILIZADA` |
+
+## API
+
+Base: `http://localhost:8000/api`
+
+### `POST /api/pagamentos`
+
+Cria um pagamento. Exige o header `Idempotency-Key` com um UUID.
+
+```bash
+curl -X POST http://localhost:8000/api/pagamentos \
+  -H "Content-Type: application/json" \
+  -H "Idempotency-Key: 3f2b9c1e-8a4d-4f6b-9c2e-1d5a7b8c9e0f" \
+  -d '{"pedido_id": "PED-1001", "valor_centavos": 15990, "metodo": "PIX"}'
+```
+
+| Campo | Regra |
+|---|---|
+| `pedido_id` | obrigatório, texto, até 50 caracteres |
+| `valor_centavos` | obrigatório, inteiro, no mínimo `1` (dinheiro sempre em centavos) |
+| `metodo` | obrigatório: `PIX`, `CARTAO` ou `BOLETO` |
+
+Resposta `201`:
+
+```json
+{
+  "id": "9d1c3a52-...",
+  "pedido_id": "PED-1001",
+  "valor_centavos": 15990,
+  "metodo": "PIX",
+  "status": "APROVADO",
+  "gateway_transacao_id": "TX-7KQ2M9XA1B3C",
+  "motivo_recusa": null
+}
+```
+
+| Status | `codigo` | Quando |
+|---|---|---|
+| `201` | — | pagamento aprovado |
+| `400` | `CHAVE_AUSENTE` / `CHAVE_INVALIDA` | sem `Idempotency-Key`, ou ela não é um UUID |
+| `402` | `PAGAMENTO_RECUSADO` | o gateway recusou; o pagamento vem em `pagamento` |
+| `409` | `EM_PROCESSAMENTO` | a mesma chave ainda está sendo processada (`Retry-After`) |
+| `422` | `CHAVE_REUTILIZADA` | mesma chave com um corpo diferente |
+| `422` | `DADOS_INVALIDOS` | o corpo não passou na validação; detalhes em `campos` |
+| `503` | `GATEWAY_INDISPONIVEL` | o gateway não respondeu; tente de novo com a mesma chave (`Retry-After`) |
+
+### `GET /api/pagamentos/{id}`
+
+Um pagamento, no mesmo formato da resposta do `POST`. `404` se não existir.
+
+### `GET /api/pagamentos?pedido_id=PED-1001`
+
+Todos os pagamentos do pedido, inclusive os recusados (é o histórico de tentativas), do mais antigo
+para o mais novo. Sem resultados → `200` com `[]`. Sem `pedido_id` → `422 DADOS_INVALIDOS`.
+
+### `GET /api/requisicoes/{chave}`
+
+O estado de uma operação pela sua chave, **sem reenviá-la**. Útil quando o cliente perdeu a resposta
+ou recebeu `409`.
+
+```json
+{
+  "chave": "3f2b9c1e-8a4d-4f6b-9c2e-1d5a7b8c9e0f",
+  "status": "CONCLUIDO",
+  "resposta_http": 201,
+  "resposta": { "id": "9d1c3a52-...", "status": "APROVADO", "...": "..." }
+}
+```
+
+- Responde `200` sempre que a chave existe, **mesmo se o pagamento falhou**: o resultado do pagamento
+  vem dentro, em `resposta_http` e `resposta`.
+- Em `PROCESSANDO`, `resposta_http` e `resposta` vêm `null`.
+- `404` significa que a chave nunca chegou ou foi liberada por um erro temporário: é seguro reenviar
+  o pagamento com ela.
+
+As rotas `GET` não usam `Idempotency-Key`: ler não altera nada, então já são idempotentes por natureza.
+
+### Formato dos erros
+
+Todos os erros da API seguem o mesmo formato: um `codigo` estável (que o frontend usa para decidir o
+que fazer) e uma mensagem neutra. Detalhes internos ficam só no log.
+
+```json
+{ "codigo": "DADOS_INVALIDOS", "erro": "Dados inválidos.", "campos": { "valor_centavos": ["..."] } }
+```
+
+## Gateway simulado
+
+Não há gateway real: o `GatewayFake` decide o resultado pelo **final do valor em centavos**, como os
+"cartões de teste" de gateways de verdade:
+
+| Final do valor | Resultado |
+|---|---|
+| `...02` (ex.: `15902`) | recusado (`saldo insuficiente`) → `402` |
+| `...03` (ex.: `15903`) | cobra, mas a resposta "se perde" → `503`; o retry com a mesma chave aprova |
+| qualquer outro | aprovado → `201` |
+
+Como um gateway real, ele é idempotente pela chave: a mesma chave nunca é cobrada duas vezes.
+O resto do sistema depende só da interface `GatewayPagamento`, então trocar por um gateway real é
+mudar uma linha no `AppServiceProvider`.
+
+## Banco de dados
+
+| Tabela | O que guarda |
+|---|---|
+| `requisicoes_idempotentes` | uma linha por chave: `chave` (PK), `endpoint`, `hash_corpo`, `status`, `resposta_http`, `resposta_corpo`, datas |
+| `pagamentos` | o pagamento: `chave_idempotente`, `pedido_id`, `valor_centavos`, `metodo`, `status`, `gateway_transacao_id`, `motivo_recusa` |
+
+As regras mais importantes estão no **próprio banco**, e não só no código:
+
+- **PK** em `chave`: a mesma chave não é gravada duas vezes.
+- **UNIQUE** em `pagamentos.chave_idempotente`: uma chave gera no máximo um pagamento.
+- **FK** de `pagamentos` para `requisicoes_idempotentes`: não existe pagamento sem chave registrada.
+- **CHECK**: valor maior que zero, e método e status só com valores conhecidos.
+
+`resposta_corpo` é `json`, e não `jsonb`: o `jsonb` reordena as chaves do JSON, e a idempotência
+promete devolver a resposta **idêntica** à primeira.
 
 ## Tecnologias
 
@@ -42,7 +216,6 @@ Detalhes completos (tabelas, fluxo no servidor, todos os códigos de resposta e 
 | Banco | PostgreSQL 17 |
 | Testes | PHPUnit (TDD) |
 | Ambiente | Docker + Docker Compose |
-| Frontend | React (checkout, em breve) |
 
 ## Como iniciar
 
@@ -82,7 +255,18 @@ Quando aparecer `Server running on [http://0.0.0.0:8000]`, a API está disponív
 docker compose exec backend php artisan test
 ```
 
-Os testes usam um banco separado (`pagamentos_test`), então nunca apagam os dados do banco principal.
+Outras formas úteis:
+
+```bash
+# só um arquivo
+docker compose exec backend php artisan test tests/Feature/Pagamentos/CriarPagamentoTest.php
+
+# só os testes cujo nome contém um trecho
+docker compose exec backend php artisan test --filter=timeout
+```
+
+Os testes usam um banco separado (`pagamentos_test`), recriado a cada execução, então nunca apagam os
+dados do banco principal.
 
 ### 3. Parar o projeto
 
@@ -90,6 +274,31 @@ Os testes usam um banco separado (`pagamentos_test`), então nunca apagam os dad
 docker compose down        # para os containers (mantém os dados)
 docker compose down -v     # para e apaga o banco (começa do zero)
 ```
+
+## Testes
+
+Todo o backend foi construído com TDD: cada comportamento começou por um teste que falha.
+Os testes conferem não só o status HTTP, mas o **efeito colateral**: quantas vezes o gateway foi
+chamado, quantas cobranças fez, quantas linhas existem em `pagamentos` e o estado da chave.
+
+| Arquivo | O que garante |
+|---|---|
+| `Banco/EstruturaBancoTest` | as regras do banco (PK, UNIQUE, CHECK, FK), exigindo o código de erro certo do PostgreSQL |
+| `Models/ModelsTest` | o mapeamento dos models: chave primária, UUID, conversão de campos e relacionamentos |
+| `Gateway/GatewayFakeTest` | o gateway simulado: aprova, recusa, timeout e nunca cobra a mesma chave duas vezes |
+| `Pagamentos/CriarPagamentoTest` | o `POST` de ponta a ponta: todos os códigos de resposta, replay, timeout, validação, chave em processamento e chave travada |
+| `Pagamentos/ConsultarPagamentoTest` | as leituras de pagamento, e que os `GET` não exigem chave nem gravam nada |
+| `Requisicoes/ConsultarRequisicaoTest` | a consulta pela chave em cada estado |
+
+Cenários que dependem de tempo (como a chave travada há mais de 5 minutos) não esperam de verdade:
+o teste adianta o relógio da aplicação com `$this->travel(6)->minutes()`.
+
+### Integração contínua
+
+A cada push e a cada pull request que mexe em `Pagamento/`, o GitHub Actions roda a suíte inteira
+([`.github/workflows/pagamento-testes.yml`](../.github/workflows/pagamento-testes.yml)) com PHP 8.4 e
+PostgreSQL 17, as mesmas versões do ambiente Docker. O resultado aparece no selo do topo deste README
+e em cada commit e PR.
 
 ## Acessando o banco (pgAdmin, DBeaver etc.)
 
@@ -108,27 +317,23 @@ docker compose down -v     # para e apaga o banco (começa do zero)
 
 ```
 Pagamento/
-├── backend/               # aplicação Laravel (API + testes)
+├── backend/                          # aplicação Laravel
+│   ├── app/
+│   │   ├── Enums/                    # status e métodos de pagamento
+│   │   ├── Gateway/                  # interface GatewayPagamento + GatewayFake
+│   │   ├── Http/
+│   │   │   ├── Controllers/          # PagamentoController, RequisicaoController
+│   │   │   ├── Middleware/           # GarantirIdempotencia
+│   │   │   ├── Requests/             # validação do corpo e da busca
+│   │   │   └── Resources/            # formato JSON das respostas
+│   │   ├── Models/
+│   │   └── Services/                 # ProcessarPagamento (regra de negócio)
+│   ├── bootstrap/app.php             # formato dos erros da API
+│   ├── database/migrations/
+│   ├── routes/api.php
+│   └── tests/Feature/
 ├── docker/
-│   ├── php/               # Dockerfile e entrypoint do backend
-│   └── postgres/init.sql  # cria o banco de testes
-├── docker-compose.yml
-├── ARQUITETURA.md         # decisões de design e fluxo detalhado
-└── arquitetura.excalidraw # diagrama da arquitetura
+│   ├── php/                          # Dockerfile e entrypoint do backend
+│   └── postgres/init.sql             # cria o banco de testes
+└── docker-compose.yml
 ```
-
-## Roadmap
-
-Cada item começa por um teste que falha (TDD):
-
-- [x] Ambiente Docker com Laravel e PostgreSQL
-- [ ] `POST /api/pagamentos` sem `Idempotency-Key` → `400`
-- [ ] Primeiro pagamento aprovado → `201`
-- [ ] Mesma chave e mesmo corpo → mesma resposta, uma cobrança só
-- [ ] Mesma chave com corpo diferente → `422`
-- [ ] Gateway recusa → `402` (e o retry recebe `402` sem chamar o gateway)
-- [ ] Gateway fora do ar → `503`, e o retry com a mesma chave aprova
-- [ ] Validação do corpo
-- [ ] Estornos (total, parcial e acima do saldo)
-- [ ] Teste de concorrência: requisições simultâneas com a mesma chave
-- [ ] Checkout em React
