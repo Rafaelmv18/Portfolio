@@ -1,0 +1,82 @@
+# Roda a suíte de testes do projeto Pagamento a cada push e a cada PR.
+#
+# O ambiente é montado direto na máquina do GitHub (sem o nosso Docker Compose): mais rápido,
+# com cache das dependências. As versões abaixo precisam ANDAR JUNTAS com as do Docker local:
+#   PHP 8.4        → Pagamento/docker/php/Dockerfile
+#   PostgreSQL 17  → Pagamento/docker-compose.yml
+name: Testes - Pagamento
+
+on:
+  push:
+    paths:
+      - 'Pagamento/**'
+      - '.github/workflows/pagamento-testes.yml'
+  pull_request:
+    paths:
+      - 'Pagamento/**'
+      - '.github/workflows/pagamento-testes.yml'
+
+jobs:
+  testes:
+    runs-on: ubuntu-latest
+
+    defaults:
+      run:
+        working-directory: Pagamento/backend
+
+    # O PostgreSQL roda como "serviço": um container ao lado do job, só durante a execução.
+    # Ele já nasce com o banco de testes (pagamentos_test), o mesmo que o phpunit.xml usa.
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: app
+          POSTGRES_PASSWORD: app
+          POSTGRES_DB: pagamentos_test
+        ports:
+          - 5432:5432
+        # Só começa os passos quando o banco estiver aceitando conexões.
+        options: >-
+          --health-cmd "pg_isready -U app -d pagamentos_test"
+          --health-interval 2s
+          --health-timeout 3s
+          --health-retries 30
+
+    # Localmente o banco se chama "db" (nome do serviço no Docker Compose); aqui ele está em 127.0.0.1.
+    # Variáveis de ambiente de verdade têm prioridade sobre o .env, então só isso muda.
+    env:
+      DB_HOST: 127.0.0.1
+
+    steps:
+      - name: Baixar o código
+        uses: actions/checkout@v4
+
+      - name: Instalar o PHP 8.4
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          extensions: pdo_pgsql, pcntl # as mesmas extensões do Dockerfile
+          coverage: none
+
+      # Cache das dependências: só baixa tudo de novo quando o composer.lock mudar.
+      - name: Descobrir a pasta de cache do Composer
+        id: composer-cache
+        run: echo "dir=$(composer config cache-files-dir)" >> "$GITHUB_OUTPUT"
+
+      - name: Cache do Composer
+        uses: actions/cache@v4
+        with:
+          path: ${{ steps.composer-cache.outputs.dir }}
+          key: composer-${{ hashFiles('Pagamento/backend/composer.lock') }}
+          restore-keys: composer-
+
+      - name: Instalar as dependências
+        run: composer install --no-interaction --prefer-dist --no-progress
+
+      - name: Preparar o .env
+        run: |
+          cp .env.example .env
+          php artisan key:generate
+
+      - name: Rodar os testes
+        run: php artisan test
