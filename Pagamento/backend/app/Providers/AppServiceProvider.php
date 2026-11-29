@@ -4,6 +4,7 @@ namespace App\Providers;
 
 use App\Gateway\GatewayFake;
 use App\Gateway\GatewayPagamento;
+use Illuminate\Http\Resources\Json\JsonResource;
 use Illuminate\Support\ServiceProvider;
 
 class AppServiceProvider extends ServiceProvider
@@ -24,6 +25,8 @@ class AppServiceProvider extends ServiceProvider
      */
     public function boot(): void
     {
-        //
+        // Sem o envelope padrão {"data": ...} em TODOS os resources (um item ou uma lista):
+        // o JSON vai direto no corpo, igual à resposta do POST.
+        JsonResource::withoutWrapping();
     }
 }

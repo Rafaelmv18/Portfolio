@@ -6,9 +6,12 @@ use App\Enums\MetodoPagamento;
 use App\Enums\StatusPagamento;
 use App\Gateway\GatewayIndisponivel;
 use App\Http\Requests\CriarPagamentoRequest;
+use App\Http\Requests\ListarPagamentosRequest;
+use App\Http\Resources\PagamentoResource;
 use App\Models\Pagamento;
 use App\Services\ProcessarPagamento;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 
 /**
  * Só traduz HTTP ↔ serviço: lê a requisição, chama o serviço e monta a resposta.
@@ -34,27 +37,42 @@ class PagamentoController extends Controller
             ], 503)->header('Retry-After', '5');
         }
 
+        $formatado = PagamentoResource::make($pagamento)->resolve($request);
+
         if ($pagamento->status === StatusPagamento::Recusado) {
             return response()->json([
                 'codigo' => 'PAGAMENTO_RECUSADO',
                 'erro' => 'Pagamento recusado.',
-                'pagamento' => $this->formatar($pagamento),
+                'pagamento' => $formatado,
             ], 402);
         }
 
-        return response()->json($this->formatar($pagamento), 201);
+        return response()->json($formatado, 201);
     }
 
-    private function formatar(Pagamento $pagamento): array
+    /**
+     * GET /api/pagamentos?pedido_id=...
+     *
+     * Todos os pagamentos do pedido, inclusive os recusados (histórico de tentativas),
+     * do mais antigo para o mais novo. Nenhum resultado → lista vazia, não 404.
+     */
+    public function index(ListarPagamentosRequest $request): AnonymousResourceCollection
     {
-        return [
-            'id' => $pagamento->id,
-            'pedido_id' => $pagamento->pedido_id,
-            'valor_centavos' => $pagamento->valor_centavos,
-            'metodo' => $pagamento->metodo->value,
-            'status' => $pagamento->status->value,
-            'gateway_transacao_id' => $pagamento->gateway_transacao_id,
-            'motivo_recusa' => $pagamento->motivo_recusa,
-        ];
+        $pagamentos = Pagamento::where('pedido_id', $request->input('pedido_id'))
+            ->orderBy('criado_em')
+            ->get();
+
+        return PagamentoResource::collection($pagamentos);
+    }
+
+    /**
+     * GET /api/pagamentos/{id}
+     *
+     * O Laravel busca o pagamento pelo id da URL (route model binding) e responde 404 sozinho
+     * se ele não existir.
+     */
+    public function show(Pagamento $pagamento): PagamentoResource
+    {
+        return PagamentoResource::make($pagamento);
     }
 }
