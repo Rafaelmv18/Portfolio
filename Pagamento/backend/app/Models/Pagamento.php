@@ -22,7 +22,6 @@ class Pagamento extends Model
         'chave_idempotente',
         'pedido_id',
         'valor_centavos',
-        'moeda',
         'metodo',
         'status',
         'gateway_transacao_id',

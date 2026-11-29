@@ -51,13 +51,6 @@ class EstruturaBancoTest extends TestCase
 
     // ---------- pagamentos ----------
 
-    public function test_pagamento_usa_brl_como_moeda_padrao(): void
-    {
-        $id = $this->criarPagamento();
-
-        $this->assertSame('BRL', DB::table('pagamentos')->where('id', $id)->value('moeda'));
-    }
-
     public function test_pagamento_rejeita_valor_zero_ou_negativo(): void
     {
         $this->esperarViolacao(self::VIOLA_CHECK);

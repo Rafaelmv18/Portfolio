@@ -21,7 +21,6 @@ return new class extends Migration
 
             $table->string('pedido_id', 50)->index();     // índice: busca por pedido
             $table->bigInteger('valor_centavos');         // dinheiro em centavos, nunca float
-            $table->char('moeda', 3)->default('BRL');
             $table->string('metodo', 10);
             $table->string('status', 20);
             $table->string('gateway_transacao_id', 100)->nullable();
