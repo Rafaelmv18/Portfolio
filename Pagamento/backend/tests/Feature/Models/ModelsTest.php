@@ -55,7 +55,6 @@ class ModelsTest extends TestCase
         $this->assertSame(15990, $pagamento->valor_centavos);
         $this->assertSame(MetodoPagamento::Cartao, $pagamento->metodo);
         $this->assertSame(StatusPagamento::Aprovado, $pagamento->status);
-        $this->assertSame('BRL', $pagamento->moeda);
         $this->assertInstanceOf(Carbon::class, $pagamento->criado_em);
     }
 

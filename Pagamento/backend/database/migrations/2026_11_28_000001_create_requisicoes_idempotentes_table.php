@@ -19,7 +19,11 @@ return new class extends Migration
             $table->char('hash_corpo', 64);              // SHA-256 do corpo, em hexadecimal
             $table->string('status', 20);
             $table->smallInteger('resposta_http')->nullable();
-            $table->jsonb('resposta_corpo')->nullable();  // devolvida idêntica nas repetições
+            // json, e NÃO jsonb: o jsonb guarda uma versão binária e, ao devolver, REORDENA as chaves
+            // e muda os espaços. A idempotência promete devolver a resposta IDÊNTICA à primeira, e o
+            // json guarda o texto exatamente como foi gerado. (Não consultamos dentro dessa coluna,
+            // então não perdemos nada do jsonb.)
+            $table->json('resposta_corpo')->nullable();
             $table->timestampTz('criado_em')->useCurrent();
             $table->timestampTz('atualizado_em')->useCurrent();
             $table->timestampTz('expira_em')->default(DB::raw("now() + interval '24 hours'"));
