@@ -57,6 +57,9 @@ O corpo é comparado pelo seu SHA-256 (`hash_corpo`), uma "impressão digital" d
 A retomada de uma chave travada usa um `UPDATE` condicional (só altera se ainda estiver `PROCESSANDO`
 e antiga). Se dois retries chegarem juntos, só um consegue assumir a chave; o outro recebe `409`.
 
+Também é `409` no caso raro em que a chave existia no momento do `INSERT`, mas foi liberada por um
+`5xx` da outra requisição antes de ser lida: a chave está livre e o retry é processado normalmente.
+
 ### Duas camadas de idempotência
 
 No timeout, não dá para saber se o gateway cobrou ou não. Por isso a chave é liberada e o retry
@@ -287,11 +290,24 @@ chamado, quantas cobranças fez, quantas linhas existem em `pagamentos` e o esta
 | `Models/ModelsTest` | o mapeamento dos models: chave primária, UUID, conversão de campos e relacionamentos |
 | `Gateway/GatewayFakeTest` | o gateway simulado: aprova, recusa, timeout e nunca cobra a mesma chave duas vezes |
 | `Pagamentos/CriarPagamentoTest` | o `POST` de ponta a ponta: todos os códigos de resposta, replay, timeout, validação, chave em processamento e chave travada |
+| `Pagamentos/ConcorrenciaPagamentoTest` | 10 processos em paralelo com a mesma chave: o gateway é chamado **uma vez só** |
 | `Pagamentos/ConsultarPagamentoTest` | as leituras de pagamento, e que os `GET` não exigem chave nem gravam nada |
 | `Requisicoes/ConsultarRequisicaoTest` | a consulta pela chave em cada estado |
 
 Cenários que dependem de tempo (como a chave travada há mais de 5 minutos) não esperam de verdade:
 o teste adianta o relógio da aplicação com `$this->travel(6)->minutes()`.
+
+### O teste de concorrência
+
+Os outros testes mandam uma requisição depois da outra. O `ConcorrenciaPagamentoTest` cria **10
+processos de verdade** (`pcntl_fork`), cada um com a sua conexão com o banco, e solta todos no mesmo
+instante com a mesma chave. O gateway de teste demora 300 ms (para as requisições se cruzarem) e
+anota cada chamada num arquivo, já que os processos não compartilham memória.
+
+O teste exige **uma** chamada ao gateway, **um** `201` e os demais `409`, e exige também **ao menos
+um `409`**: é a prova de que as requisições disputaram a chave de verdade. Para confirmar que ele
+pega o problema, a gravação atômica foi trocada por um "consulta e depois grava": o gateway passou
+a ser chamado **10 vezes**.
 
 ### Integração contínua
 
