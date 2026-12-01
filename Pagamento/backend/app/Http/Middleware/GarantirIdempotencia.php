@@ -65,7 +65,16 @@ class GarantirIdempotencia
         ]);
 
         if ($inseridas === 0) {
-            return $this->responderRepeticao(RequisicaoIdempotente::find($chave), $request, $hashCorpo, $next);
+            $requisicao = RequisicaoIdempotente::find($chave);
+
+            // Corrida rara: entre o INSERT e o find(), a outra requisição teve um 5xx e APAGOU a
+            // chave. Não sabemos o resultado dela, mas a chave está livre: o cliente tenta de novo
+            // e, aí, a chave é gravada normalmente. (Processar aqui exigiria um novo INSERT.)
+            if ($requisicao === null) {
+                return $this->emProcessamento();
+            }
+
+            return $this->responderRepeticao($requisicao, $request, $hashCorpo, $next);
         }
 
         return $this->processar($chave, $request, $next); // chave nova
@@ -134,6 +143,12 @@ class GarantirIdempotencia
 
         // PROCESSANDO recente → a 1ª ainda está rodando (ex.: clique duplo). Processar de novo
         // seria cobrar em paralelo; ainda não há resposta para repetir. O cliente espera e tenta de novo.
+        return $this->emProcessamento();
+    }
+
+    /** 409 + Retry-After: "ainda não há resposta para esta chave, tente de novo em instantes". */
+    private function emProcessamento(): JsonResponse
+    {
         return $this->erro(409, 'EM_PROCESSAMENTO', 'Requisição em processamento. Tente novamente em instantes.')
             ->header('Retry-After', '2');
     }

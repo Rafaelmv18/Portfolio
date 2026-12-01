@@ -374,6 +374,33 @@ class CriarPagamentoTest extends TestCase
         $this->assertDatabaseHas('requisicoes_idempotentes', ['chave' => $chave, 'status' => 'CONCLUIDO']);
     }
 
+    public function test_chave_liberada_no_meio_da_verificacao_responde_409_e_nao_500(): void
+    {
+        // Corrida rara: o INSERT ... ON CONFLICT viu a chave (0 inseridas), mas ANTES do find()
+        // a outra requisição teve um 5xx e apagou a chave. O find() volta vazio.
+        $chave = $this->chaveEmProcessamento(self::CORPO);
+
+        // DB::listen roda DEPOIS de cada consulta: logo após o INSERT, apagamos a chave,
+        // como se a outra requisição tivesse liberado ela exatamente nesse instante.
+        DB::listen(function ($consulta) use ($chave) {
+            if (str_starts_with($consulta->sql, 'insert into "requisicoes_idempotentes"')) {
+                DB::table('requisicoes_idempotentes')->where('chave', $chave)->delete();
+            }
+        });
+
+        $resposta = $this->postJson('/api/pagamentos', self::CORPO, ['Idempotency-Key' => $chave]);
+
+        // Não sabemos como a outra terminou, mas a chave está livre: o cliente pode tentar de novo.
+        $resposta->assertStatus(409)
+            ->assertHeader('Retry-After')
+            ->assertExactJson([
+                'codigo' => 'EM_PROCESSAMENTO',
+                'erro' => 'Requisição em processamento. Tente novamente em instantes.',
+            ]);
+        $this->assertSame(0, $this->gateway()->totalDeChamadas());
+        $this->assertDatabaseCount('pagamentos', 0);
+    }
+
     // ---------- ajudantes ----------
 
     /** Grava uma chave PROCESSANDO "agora", como se uma requisição com esse corpo tivesse começado. */
