@@ -1,12 +1,16 @@
 import { useState } from 'react'
+import type { listarPagamentos } from './api/listarPagamentos'
 import type { pagar as pagarDeVerdade } from './api/pagar'
 import { Checkout } from './components/Checkout'
+import { HistoricoPedido } from './components/HistoricoPedido'
+import { LinhaDoTempo, type RegistroDoTempo } from './components/LinhaDoTempo'
 import { PainelDemo } from './components/PainelDemo'
 import { OPCOES_DEMO_DESLIGADAS } from './demo/opcoesDemo'
 
 interface Props {
   // Trocáveis nos testes:
   pagar?: typeof pagarDeVerdade
+  listar?: typeof listarPagamentos
   gerarPedido?: () => string
 }
 
@@ -15,10 +19,17 @@ function pedidoAleatorio(): string {
   return `PED-${Math.floor(1000 + Math.random() * 9000)}`
 }
 
-function App({ pagar, gerarPedido = pedidoAleatorio }: Props) {
-  // O App guarda o que o checkout e o painel compartilham: o pedido e as simulações ligadas.
+function App({ pagar, listar, gerarPedido = pedidoAleatorio }: Props) {
+  // O App guarda o que os componentes compartilham.
   const [pedidoId, setPedidoId] = useState(gerarPedido)
   const [opcoesDemo, setOpcoesDemo] = useState(OPCOES_DEMO_DESLIGADAS)
+  const [registros, setRegistros] = useState<RegistroDoTempo[]>([])
+  const [versaoDoHistorico, setVersaoDoHistorico] = useState(0) // +1 a cada pagamento que termina
+
+  function novoPedido() {
+    setPedidoId(gerarPedido())
+    setRegistros([])
+  }
 
   return (
     <main className="min-h-screen bg-slate-100">
@@ -32,13 +43,24 @@ function App({ pagar, gerarPedido = pedidoAleatorio }: Props) {
         </header>
 
         <div className="grid gap-6 md:grid-cols-2">
-          <Checkout
-            pedidoId={pedidoId}
-            aoNovoPedido={() => setPedidoId(gerarPedido())}
-            opcoesDemo={opcoesDemo}
-            pagar={pagar}
-          />
-          <PainelDemo opcoes={opcoesDemo} aoMudar={setOpcoesDemo} />
+          <div className="space-y-6">
+            <Checkout
+              pedidoId={pedidoId}
+              aoNovoPedido={novoPedido}
+              opcoesDemo={opcoesDemo}
+              aoAcontecer={(evento, requisicao) =>
+                setRegistros((atuais) => [...atuais, { evento, requisicao, horario: new Date() }])
+              }
+              aoTerminar={() => setVersaoDoHistorico((v) => v + 1)}
+              pagar={pagar}
+            />
+            <HistoricoPedido pedidoId={pedidoId} versao={versaoDoHistorico} listar={listar} />
+          </div>
+
+          <div className="space-y-6">
+            <PainelDemo opcoes={opcoesDemo} aoMudar={setOpcoesDemo} />
+            <LinhaDoTempo registros={registros} aoLimpar={() => setRegistros([])} />
+          </div>
         </div>
       </div>
     </main>
