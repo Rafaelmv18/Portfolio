@@ -50,5 +50,16 @@ services:
       backend:
         condition: service_healthy
 
+  # React + Vite. Repassa /api para o backend (proxy no vite.config.ts), então não precisa de CORS.
+  frontend:
+    build: ./docker/node
+    volumes:
+      - ./frontend:/app
+    ports:
+      - "5173:5173"
+    depends_on:
+      backend:
+        condition: service_healthy
+
 volumes:
   pgdata:

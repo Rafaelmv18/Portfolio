@@ -255,8 +255,9 @@ promete devolver a resposta **idêntica** à primeira.
 | Camada | Tecnologia |
 |---|---|
 | Backend | PHP 8.4 + Laravel |
+| Frontend | React + TypeScript + Vite + Tailwind CSS |
 | Banco | PostgreSQL 17 |
-| Testes | PHPUnit (TDD) |
+| Testes | PHPUnit no backend, Vitest + React Testing Library no frontend (TDD) |
 | Ambiente | Docker + Docker Compose |
 
 ## Como iniciar
@@ -265,7 +266,8 @@ promete devolver a resposta **idêntica** à primeira.
 
 - [Docker Desktop](https://www.docker.com/products/docker-desktop/) instalado e rodando.
 
-Não é preciso ter PHP, Composer nem PostgreSQL instalados na máquina: tudo roda dentro dos containers.
+Não é preciso ter PHP, Composer, Node nem PostgreSQL instalados na máquina: tudo roda dentro dos
+containers.
 
 ### 1. Subir o projeto
 
@@ -291,17 +293,24 @@ docker compose logs -f backend
 Quando aparecer `Server running on [http://0.0.0.0:8000]`, a API está disponível em
 **http://localhost:8000**.
 
-Sobem três containers:
+O frontend fica em **http://localhost:5173**.
+
+Sobem quatro containers:
 
 | Serviço | O que faz |
 |---|---|
 | `db` | PostgreSQL |
 | `backend` | a API (`php artisan serve`) |
 | `scheduler` | roda os agendamentos (`php artisan schedule:work`), como a limpeza das chaves expiradas |
+| `frontend` | o React no servidor do Vite; na primeira execução, roda `npm install` |
 
 O `scheduler` só sobe depois que o backend fica **saudável** (healthcheck na rota `/up`), porque é o
 backend que instala as dependências e roda as migrations. Se os dois fizessem isso ao mesmo tempo,
-instalariam na mesma pasta `vendor/` e migrariam em paralelo.
+instalariam na mesma pasta `vendor/` e migrariam em paralelo. O `frontend` também espera o backend.
+
+O navegador fala só com o Vite, que repassa as chamadas a `/api` para o backend (proxy no
+`vite.config.ts`). Como tudo fica na mesma origem, não é preciso configurar CORS, e o JavaScript
+consegue ler headers da resposta como `Idempotent-Replayed` e `Retry-After`.
 
 ### 2. Rodar os testes
 
@@ -321,6 +330,12 @@ docker compose exec backend php artisan test --filter=timeout
 
 Os testes usam um banco separado (`pagamentos_test`), recriado a cada execução, então nunca apagam os
 dados do banco principal.
+
+Testes do frontend:
+
+```bash
+docker compose exec frontend npm test
+```
 
 ### 3. Parar o projeto
 
@@ -365,10 +380,14 @@ a ser chamado **10 vezes**.
 
 ### Integração contínua
 
-A cada push e a cada pull request que mexe em `Pagamento/`, o GitHub Actions roda a suíte inteira
-([`.github/workflows/pagamento-testes.yml`](../.github/workflows/pagamento-testes.yml)) com PHP 8.4 e
-PostgreSQL 17, as mesmas versões do ambiente Docker. O resultado aparece no selo do topo deste README
-e em cada commit e PR.
+A cada push e a cada pull request que mexe em `Pagamento/`, o GitHub Actions
+([`.github/workflows/pagamento-testes.yml`](../.github/workflows/pagamento-testes.yml)) roda dois jobs
+em paralelo, com as mesmas versões do ambiente Docker:
+
+- **backend**: PHP 8.4 e PostgreSQL 17, suíte do PHPUnit;
+- **frontend**: Node 22, checagem de tipos e build (`npm run build`) e os testes do Vitest.
+
+O resultado aparece no selo do topo deste README e em cada commit e PR.
 
 ## Acessando o banco (pgAdmin, DBeaver etc.)
 
@@ -405,7 +424,13 @@ Pagamento/
 │   │   ├── api.php                   # rotas da API
 │   │   └── console.php               # agendamento da limpeza
 │   └── tests/Feature/
+├── frontend/                         # React + TypeScript + Vite
+│   ├── src/
+│   │   ├── App.tsx
+│   │   └── test/setup.ts             # configuração do Vitest
+│   └── vite.config.ts                # proxy /api → backend, Tailwind e Vitest
 ├── docker/
+│   ├── node/                         # Dockerfile e entrypoint do frontend
 │   ├── php/                          # Dockerfile e entrypoint do backend
 │   └── postgres/init.sql             # cria o banco de testes
 └── docker-compose.yml
