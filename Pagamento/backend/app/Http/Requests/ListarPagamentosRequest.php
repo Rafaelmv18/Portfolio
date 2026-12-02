@@ -18,4 +18,14 @@ class ListarPagamentosRequest extends FormRequest
             'pedido_id' => ['required', 'string', 'max:50'], // 50 = tamanho da coluna
         ];
     }
+
+    /** Mensagens em português (as mesmas do CriarPagamentoRequest para o pedido). */
+    public function messages(): array
+    {
+        return [
+            'pedido_id.required' => 'Informe o pedido.',
+            'pedido_id.string' => 'O pedido deve ser um texto.',
+            'pedido_id.max' => 'O pedido deve ter no máximo :max caracteres.',
+        ];
+    }
 }
