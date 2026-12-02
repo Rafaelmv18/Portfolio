@@ -26,7 +26,8 @@ return new class extends Migration
             $table->json('resposta_corpo')->nullable();
             $table->timestampTz('criado_em')->useCurrent();
             $table->timestampTz('atualizado_em')->useCurrent();
-            $table->timestampTz('expira_em')->default(DB::raw("now() + interval '24 hours'"));
+            // Índice: a limpeza agendada faz "WHERE expira_em < now()"; sem ele, leria a tabela inteira.
+            $table->timestampTz('expira_em')->default(DB::raw("now() + interval '24 hours'"))->index();
         });
 
         DB::statement("ALTER TABLE requisicoes_idempotentes ADD CONSTRAINT requisicoes_status_valido

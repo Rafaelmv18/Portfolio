@@ -9,7 +9,7 @@ use Illuminate\Support\Str;
 use Tests\TestCase;
 
 /**
- * Garante que as regras mais importantes ficam no PRÓPRIO banco (PK, UNIQUE, CHECK, FK),
+ * Garante que as regras mais importantes ficam no PRÓPRIO banco (PK, UNIQUE, CHECK),
  * e não só no código PHP. Assim nem um bug no código consegue gravar dado inválido.
  */
 class EstruturaBancoTest extends TestCase
@@ -20,7 +20,6 @@ class EstruturaBancoTest extends TestCase
     // por outro motivo (ex.: "tabela não existe" também é uma QueryException).
     private const VIOLA_UNIQUE = '23505';
     private const VIOLA_CHECK = '23514';
-    private const VIOLA_FK = '23503';
 
     // ---------- requisicoes_idempotentes ----------
 
@@ -49,6 +48,18 @@ class EstruturaBancoTest extends TestCase
         $this->assertNotNull($requisicao->expira_em);
     }
 
+    public function test_expira_em_tem_indice_para_a_limpeza_nao_ler_a_tabela_inteira(): void
+    {
+        $indices = DB::table('pg_indexes')
+            ->where('tablename', 'requisicoes_idempotentes')
+            ->pluck('indexdef');
+
+        $this->assertTrue(
+            $indices->contains(fn (string $definicao) => str_ends_with($definicao, '(expira_em)')),
+            'Nenhum índice só com a coluna expira_em. Índices: '.$indices->implode(' | '),
+        );
+    }
+
     // ---------- pagamentos ----------
 
     public function test_pagamento_rejeita_valor_zero_ou_negativo(): void
@@ -69,10 +80,17 @@ class EstruturaBancoTest extends TestCase
         $this->criarPagamento(['status' => 'QUALQUER']);
     }
 
-    public function test_pagamento_exige_que_a_chave_exista_em_requisicoes(): void
+    public function test_apagar_a_chave_expirada_nao_apaga_nem_bloqueia_o_pagamento(): void
     {
-        $this->esperarViolacao(self::VIOLA_FK);
-        $this->criarPagamento(['chave_idempotente' => (string) Str::uuid()]);
+        // A chave é TEMPORÁRIA (24h, depois a limpeza apaga); o pagamento é PERMANENTE.
+        // Por isso não há FK entre eles: ela impediria apagar a chave de um pagamento.
+        $chave = $this->criarRequisicao();
+        $pagamentoId = $this->criarPagamento(['chave_idempotente' => $chave]);
+
+        DB::table('requisicoes_idempotentes')->where('chave', $chave)->delete();
+
+        // O pagamento continua lá, e ainda sabemos qual chave o criou (rastreio).
+        $this->assertDatabaseHas('pagamentos', ['id' => $pagamentoId, 'chave_idempotente' => $chave]);
     }
 
     public function test_uma_chave_gera_no_maximo_um_pagamento(): void

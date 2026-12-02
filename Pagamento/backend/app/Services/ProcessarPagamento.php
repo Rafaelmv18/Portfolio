@@ -22,10 +22,23 @@ class ProcessarPagamento
         int $valorCentavos,
         MetodoPagamento $metodo,
     ): Pagamento {
-        // Já existe pagamento com essa chave? Acontece ao retomar uma chave travada quando o
-        // servidor morreu DEPOIS de gravar o pagamento. Devolve ele: gravar de novo estouraria
-        // o UNIQUE da chave_idempotente (500) em todo retry, para sempre.
+        // Já existe pagamento com essa chave? Acontece em dois casos:
+        //   - retomada de chave travada: o servidor morreu DEPOIS de gravar o pagamento;
+        //   - a chave expirou e a limpeza apagou: o middleware não a conhece mais (nem o hash).
+        // Mesmos dados → é retry: devolve o pagamento (gravar de novo estouraria o UNIQUE).
+        // Dados diferentes → é a chave reaproveitada para OUTRO pagamento: recusa, igual ao
+        // middleware faz nas primeiras 24h. Devolver o antigo calado enganaria o cliente.
         if ($existente = Pagamento::where('chave_idempotente', $chave)->first()) {
+            $camposDiferentes = array_keys(array_filter([
+                'pedido_id' => $existente->pedido_id !== $pedidoId,
+                'valor_centavos' => $existente->valor_centavos !== $valorCentavos,
+                'metodo' => $existente->metodo !== $metodo,
+            ]));
+
+            if ($camposDiferentes !== []) {
+                throw new ChaveReutilizada($chave, $camposDiferentes);
+            }
+
             return $existente;
         }
 

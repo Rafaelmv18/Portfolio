@@ -12,12 +12,11 @@ return new class extends Migration
         Schema::create('pagamentos', function (Blueprint $table) {
             $table->uuid('id')->primary();
 
-            // UNIQUE: uma chave gera no máximo UM pagamento.
-            // FK: o pagamento só existe se a chave foi registrada antes.
+            // UNIQUE: uma chave gera no máximo UM pagamento (última barreira contra cobrança dupla).
+            // SEM FK para requisicoes_idempotentes, de propósito: a chave lá é TEMPORÁRIA (a limpeza
+            // apaga depois de expirar) e o pagamento é PERMANENTE. A FK impediria essa limpeza.
+            // O valor da chave fica gravado aqui para sempre, então o rastreio não se perde.
             $table->uuid('chave_idempotente')->unique();
-            $table->foreign('chave_idempotente')
-                ->references('chave')->on('requisicoes_idempotentes')
-                ->restrictOnDelete();
 
             $table->string('pedido_id', 50)->index();     // índice: busca por pedido
             $table->bigInteger('valor_centavos');         // dinheiro em centavos, nunca float

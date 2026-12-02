@@ -80,8 +80,10 @@ reconhece a cobrança já feita e devolve o mesmo resultado, sem cobrar outra ve
 
 Resultado: o gateway foi chamado **2 vezes** e cobrou **1 vez**.
 
-Se a chave for retomada depois de o pagamento já ter sido gravado, o serviço encontra o pagamento
-pela chave e o devolve, em vez de gravar outro.
+Se a chave for retomada depois de o pagamento já ter sido gravado, ou se a linha dela em
+`requisicoes_idempotentes` já não existir, o serviço encontra o pagamento pela chave. Com os mesmos
+`pedido_id`, `valor_centavos` e `metodo`, devolve esse pagamento em vez de gravar outro. Com algum
+campo diferente, responde `422 CHAVE_REUTILIZADA`, como o middleware faria.
 
 ### Cenários
 
@@ -215,8 +217,11 @@ As regras mais importantes estão no **próprio banco**, e não só no código:
 
 - **PK** em `chave`: a mesma chave não é gravada duas vezes.
 - **UNIQUE** em `pagamentos.chave_idempotente`: uma chave gera no máximo um pagamento.
-- **FK** de `pagamentos` para `requisicoes_idempotentes`: não existe pagamento sem chave registrada.
 - **CHECK**: valor maior que zero, e método e status só com valores conhecidos.
+
+**Não há FK** de `pagamentos` para `requisicoes_idempotentes`, de propósito: a chave é temporária
+(`expira_em`, 24h) e o pagamento é permanente. A FK impediria apagar chaves antigas. O valor da chave
+fica gravado no pagamento, então continua dando para saber qual chave criou cada pagamento.
 
 `resposta_corpo` é `json`, e não `jsonb`: o `jsonb` reordena as chaves do JSON, e a idempotência
 promete devolver a resposta **idêntica** à primeira.
@@ -297,7 +302,7 @@ chamado, quantas cobranças fez, quantas linhas existem em `pagamentos` e o esta
 | Arquivo | O que garante |
 |---|---|
 | `Api/ErrosApiTest` | o formato genérico de erros: `405`, `429`, outros `4xx` e `500` sem vazar detalhes (mas registrado no log) |
-| `Banco/EstruturaBancoTest` | as regras do banco (PK, UNIQUE, CHECK, FK), exigindo o código de erro certo do PostgreSQL |
+| `Banco/EstruturaBancoTest` | as regras do banco (PK, UNIQUE, CHECK, índice em `expira_em`), exigindo o código de erro certo do PostgreSQL, e que apagar uma chave não apaga o pagamento |
 | `Models/ModelsTest` | o mapeamento dos models: chave primária, UUID, conversão de campos e relacionamentos |
 | `Gateway/GatewayFakeTest` | o gateway simulado: aprova, recusa, timeout e nunca cobra a mesma chave duas vezes |
 | `Pagamentos/CriarPagamentoTest` | o `POST` de ponta a ponta: todos os códigos de resposta, replay, timeout, validação, chave em processamento e chave travada |
