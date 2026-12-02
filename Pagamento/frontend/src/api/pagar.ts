@@ -1,4 +1,4 @@
-import { ehDefinitivo, encerrarTentativa, obterChave } from './chaveDaTentativa'
+import { deveDescartarAChave, ehDefinitivo, encerrarTentativa, obterChave } from './chaveDaTentativa'
 import { consultarRequisicao, type ResultadoConsulta } from './consultarRequisicao'
 import { enviarPagamento } from './enviarPagamento'
 import type { CorpoPagamento, ResultadoEnvio } from './tipos'
@@ -35,7 +35,8 @@ export interface OpcoesPagar {
  * Paga, insistindo sozinho quando o problema é TEMPORÁRIO, sempre com a MESMA chave
  * (o backend garante que repetir não cobra de novo).
  *
- *   definitivo (aprovado, recusado, 422)  → encerra a tentativa e devolve
+ *   definitivo (aprovado, recusado, 422)  → devolve; recusa/422 descartam a chave, aprovado a mantém
+ *                                           (clicar de novo com os mesmos dados recebe o replay)
  *   temporário (rede, 409, 503, 5xx)      → espera e tenta de novo
  *   acabaram as tentativas                → consulta a chave (GET /api/requisicoes/{chave}) antes de
  *                                           desistir; sem resposta definitiva, devolve o último resultado
@@ -71,8 +72,10 @@ export async function pagar(corpo: CorpoPagamento, opcoes: OpcoesPagar = {}): Pr
     aoAcontecer?.({ tipo: 'tentativa', numero: tentativa, chave, resultado, simulado })
 
     if (ehDefinitivo(resultado)) {
-      encerrarTentativa({ storage })
-      return resultado
+      if (deveDescartarAChave(resultado)) {
+        encerrarTentativa({ storage }) // recusa/422: o próximo clique é tentativa nova
+      }
+      return resultado // aprovado: a chave fica, e clicar de novo recebe o replay
     }
 
     if (!valeRepetir(resultado)) {
@@ -106,7 +109,7 @@ async function consultarAntesDeDesistir(
     return ultimo
   }
 
-  if (ehDefinitivo(consulta)) {
+  if (deveDescartarAChave(consulta)) {
     encerrarTentativa({ storage })
   }
   return consulta

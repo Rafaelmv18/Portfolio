@@ -62,6 +62,27 @@ describe('App', () => {
     await waitFor(() => expect(listar).toHaveBeenCalledTimes(2))
   })
 
+  it('um replay na linha do tempo vira o selo "reaproveitado" no pagamento certo do histórico', async () => {
+    const pagamentoCompleto: Pagamento = {
+      ...PAGAMENTO,
+      pedido_id: 'PED-1001',
+      valor_centavos: 15990,
+      metodo: 'PIX',
+      gateway_transacao_id: 'TX-1',
+      motivo_recusa: null,
+    }
+    const pagarComReplay = vi.fn(async (_corpo: CorpoPagamento, opcoes?: OpcoesPagar): Promise<ResultadoEnvio> => {
+      const resultado: ResultadoEnvio = { tipo: 'aprovado', pagamento: pagamentoCompleto, replay: true }
+      opcoes?.aoAcontecer?.({ tipo: 'tentativa', numero: 1, chave: '3f2b9c1e-aaaa', resultado, simulado: false })
+      return resultado
+    })
+    const { usuario } = renderizar(pagarComReplay, vi.fn(async () => [pagamentoCompleto]))
+
+    await usuario.click(screen.getByRole('button', { name: 'Pagar' }))
+
+    expect(await screen.findByText('↺ reaproveitado 1x (sem nova cobrança)')).toBeInTheDocument()
+  })
+
   it('"Novo pedido" limpa a linha do tempo', async () => {
     const { usuario } = renderizar()
     await usuario.click(screen.getByRole('button', { name: 'Pagar' }))

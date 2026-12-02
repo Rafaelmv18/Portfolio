@@ -74,7 +74,7 @@ describe('pagar', () => {
     }
   })
 
-  it('aprovado de primeira: uma chamada, nenhuma espera, tentativa encerrada', async () => {
+  it('aprovado de primeira: uma chamada, nenhuma espera, e a chave FICA guardada', async () => {
     const fetchFalso = fetchEmSequencia(aprovado)
 
     const resultado = await pagar(CORPO, { ...opcoesBase, fetchFn: fetchFalso })
@@ -82,7 +82,26 @@ describe('pagar', () => {
     expect(resultado).toEqual({ tipo: 'aprovado', pagamento: PAGAMENTO, replay: false })
     expect(fetchFalso).toHaveBeenCalledOnce()
     expect(esperas).toEqual([])
-    expect(sessionStorage.getItem('pagamento:tentativa')).toBeNull()
+    expect(sessionStorage.getItem('pagamento:tentativa')).not.toBeNull()
+  })
+
+  it('aprovado e pagar DE NOVO com os mesmos dados: mesma chave → o servidor devolve o replay, sem cobrar', async () => {
+    await pagar(CORPO, { ...opcoesBase, fetchFn: fetchEmSequencia(aprovado) })
+
+    const segundoClique = fetchEmSequencia(aprovadoReplay)
+    const resultado = await pagar(CORPO, { ...opcoesBase, fetchFn: segundoClique })
+
+    expect(chavesEnviadas(segundoClique)).toEqual(['chave-1'])
+    expect(resultado).toMatchObject({ tipo: 'aprovado', replay: true })
+  })
+
+  it('recusado e pagar de novo: chave NOVA (é uma tentativa nova, ex.: outro cartão)', async () => {
+    await pagar(CORPO, { ...opcoesBase, fetchFn: fetchEmSequencia(recusado) })
+
+    const segundoClique = fetchEmSequencia(aprovado)
+    await pagar(CORPO, { ...opcoesBase, fetchFn: segundoClique })
+
+    expect(chavesEnviadas(segundoClique)).toEqual(['chave-2'])
   })
 
   it('503 e depois 201: repete com a MESMA chave, esperando o Retry-After', async () => {
@@ -120,7 +139,7 @@ describe('pagar', () => {
     expect(chavesEnviadas(depois)).toEqual(['chave-1'])
   })
 
-  it('402 é definitivo: não repete e encerra a tentativa', async () => {
+  it('402 é definitivo: não repete e descarta a chave', async () => {
     const fetchFalso = fetchEmSequencia(recusado)
 
     const resultado = await pagar(CORPO, { ...opcoesBase, fetchFn: fetchFalso })
@@ -153,10 +172,17 @@ describe('pagar', () => {
   })
 
   it('duas chamadas ao mesmo tempo (clique duplo): a que terminou primeiro NÃO faz a outra trocar de chave', async () => {
-    // A: 201 → encerra a tentativa (apaga a chave do storage).
+    // A: 402 → descarta a chave (apaga do storage).
     // B: 409 → espera e repete. O retry da B precisa ir com a MESMA chave, e não com uma nova
-    // (que o servidor trataria como outro pagamento: cobrança dupla).
-    const fetchFalso = fetchEmSequencia(aprovado, emProcessamento, aprovadoReplay)
+    // (que o servidor trataria como outro pagamento). Usa a RECUSA de propósito: é um resultado
+    // que apaga a chave do storage, que é o que provocava o bug.
+    const recusadoReplay = () =>
+      json(
+        402,
+        { codigo: 'PAGAMENTO_RECUSADO', erro: '...', pagamento: { ...PAGAMENTO, status: 'RECUSADO' } },
+        { 'Idempotent-Replayed': 'true' },
+      )
+    const fetchFalso = fetchEmSequencia(recusado, emProcessamento, recusadoReplay)
 
     const [a, b] = await Promise.all([
       pagar(CORPO, { ...opcoesBase, fetchFn: fetchFalso }),
@@ -164,20 +190,36 @@ describe('pagar', () => {
     ])
 
     expect(chavesEnviadas(fetchFalso)).toEqual(['chave-1', 'chave-1', 'chave-1'])
-    expect(a).toMatchObject({ tipo: 'aprovado', replay: false })
-    expect(b).toMatchObject({ tipo: 'aprovado', replay: true })
+    expect(a).toMatchObject({ tipo: 'recusado', replay: false })
+    expect(b).toMatchObject({ tipo: 'recusado', replay: true })
   })
 
   // ---------- consulta de segurança (tentativas esgotadas) ----------
 
   describe('quando as tentativas acabam, consulta a chave antes de desistir', () => {
-    it('CONCLUIDO → devolve o resultado guardado (replay) e encerra a tentativa', async () => {
+    it('CONCLUIDO → devolve o resultado guardado (replay); aprovado, a chave fica guardada', async () => {
       const fetchFalso = fetchEmSequencia(...QUATRO_QUEDAS, consultaConcluida)
 
       const resultado = await pagar(CORPO, { ...opcoesBase, fetchFn: fetchFalso })
 
       expect(resultado).toEqual({ tipo: 'aprovado', pagamento: PAGAMENTO, replay: true })
       expect(fetchFalso.mock.calls[4][0]).toBe('/api/requisicoes/chave-1') // a 5ª chamada é a consulta
+      expect(sessionStorage.getItem('pagamento:tentativa')).not.toBeNull()
+    })
+
+    it('FALHOU com recusa → devolve a recusa guardada e descarta a chave', async () => {
+      const consultaRecusada = () =>
+        json(200, {
+          chave: 'chave-1',
+          status: 'FALHOU',
+          resposta_http: 402,
+          resposta: { codigo: 'PAGAMENTO_RECUSADO', erro: '...', pagamento: { ...PAGAMENTO, status: 'RECUSADO' } },
+        })
+      const fetchFalso = fetchEmSequencia(...QUATRO_QUEDAS, consultaRecusada)
+
+      const resultado = await pagar(CORPO, { ...opcoesBase, fetchFn: fetchFalso })
+
+      expect(resultado).toMatchObject({ tipo: 'recusado', replay: true })
       expect(sessionStorage.getItem('pagamento:tentativa')).toBeNull()
     })
 

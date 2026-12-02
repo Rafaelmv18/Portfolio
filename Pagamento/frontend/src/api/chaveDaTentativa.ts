@@ -3,9 +3,10 @@ import type { CorpoPagamento, ResultadoEnvio } from './tipos'
 /**
  * Qual Idempotency-Key usar: a MESMA ao repetir a mesma tentativa, uma NOVA para uma tentativa nova.
  *
- *   - mesmo corpo de uma tentativa em andamento → reaproveita a chave (é retry)
- *   - corpo diferente, ou nenhuma tentativa     → chave nova (substitui a anterior)
- *   - resultado definitivo                      → encerrarTentativa(): o próximo clique é tentativa nova
+ *   - mesmo corpo de uma tentativa guardada → reaproveita a chave (retry, ou clicar de novo depois de aprovado)
+ *   - corpo diferente, ou nenhuma tentativa → chave nova (substitui a anterior)
+ *   - recusa ou 422                         → encerrarTentativa(): o próximo clique é tentativa nova
+ *                                             (ver deveDescartarAChave)
  *
  * Fica no sessionStorage: sobrevive a um F5 no meio do pagamento (o clique seguinte manda a mesma
  * chave e recebe o replay, em vez de cobrar de novo), mas é por aba e some quando a aba fecha.
@@ -62,6 +63,18 @@ export function ehDefinitivo(resultado: ResultadoEnvio): boolean {
     case 'erro_inesperado':
       return false
   }
+}
+
+/**
+ * Descartar = o próximo clique com os mesmos dados é uma tentativa NOVA (chave nova).
+ *
+ *   recusado, 422     → descarta: tentar de novo é intencional (outro cartão, dados corrigidos)
+ *   aprovado          → MANTÉM: clicar de novo (voltar no navegador, F5, clique sem querer) manda a
+ *                       mesma chave e o servidor devolve o replay ("já foi pago"), sem cobrar de novo
+ *   temporários       → mantém: o retry precisa da mesma chave
+ */
+export function deveDescartarAChave(resultado: ResultadoEnvio): boolean {
+  return ehDefinitivo(resultado) && resultado.tipo !== 'aprovado'
 }
 
 /** Uma "impressão digital" do corpo, com os campos sempre na mesma ordem. */

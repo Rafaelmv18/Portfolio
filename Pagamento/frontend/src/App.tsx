@@ -14,6 +14,21 @@ interface Props {
   gerarPedido?: () => string
 }
 
+/**
+ * Quantas vezes cada pagamento voltou como REPLAY (mesma chave, nada cobrado de novo), contando
+ * as tentativas e as consultas da linha do tempo. Vira o selo "reaproveitado Nx" no histórico.
+ */
+function contarReplays(registros: RegistroDoTempo[]): Record<string, number> {
+  const contagem: Record<string, number> = {}
+  for (const { evento } of registros) {
+    const resultado = evento.resultado
+    if (typeof resultado === 'object' && 'replay' in resultado && resultado.replay) {
+      contagem[resultado.pagamento.id] = (contagem[resultado.pagamento.id] ?? 0) + 1
+    }
+  }
+  return contagem
+}
+
 /** Um pedido fictício: PED- + 4 dígitos. */
 function pedidoAleatorio(): string {
   return `PED-${Math.floor(1000 + Math.random() * 9000)}`
@@ -54,7 +69,12 @@ function App({ pagar, listar, gerarPedido = pedidoAleatorio }: Props) {
               aoTerminar={() => setVersaoDoHistorico((v) => v + 1)}
               pagar={pagar}
             />
-            <HistoricoPedido pedidoId={pedidoId} versao={versaoDoHistorico} listar={listar} />
+            <HistoricoPedido
+              pedidoId={pedidoId}
+              versao={versaoDoHistorico}
+              replays={contarReplays(registros)}
+              listar={listar}
+            />
           </div>
 
           <div className="space-y-6">

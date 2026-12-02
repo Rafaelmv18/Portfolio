@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest'
-import { ehDefinitivo, encerrarTentativa, obterChave } from './chaveDaTentativa'
+import { deveDescartarAChave, ehDefinitivo, encerrarTentativa, obterChave } from './chaveDaTentativa'
 import type { CorpoPagamento, Pagamento, ResultadoEnvio } from './tipos'
 
 const CORPO: CorpoPagamento = { pedido_id: 'PED-1001', valor_centavos: 15990, metodo: 'PIX' }
@@ -96,5 +96,33 @@ describe('ehDefinitivo', () => {
 
   it.each(temporarios)('$tipo não é definitivo: a chave é mantida para o retry', (resultado) => {
     expect(ehDefinitivo(resultado)).toBe(false)
+  })
+})
+
+describe('deveDescartarAChave', () => {
+  const pagamento = {} as Pagamento
+
+  // Aprovado NÃO descarta: clicar de novo com os mesmos dados manda a mesma chave e recebe
+  // o replay ("já foi pago"), em vez de cobrar outra vez.
+  it('aprovado mantém a chave', () => {
+    expect(deveDescartarAChave({ tipo: 'aprovado', pagamento, replay: false })).toBe(false)
+  })
+
+  // Recusa e 422: tentar de novo é uma tentativa NOVA de verdade (outro cartão, dados corrigidos).
+  it.each<ResultadoEnvio>([
+    { tipo: 'recusado', pagamento, replay: false },
+    { tipo: 'dados_invalidos', campos: {} },
+    { tipo: 'chave_reutilizada' },
+  ])('$tipo descarta a chave', (resultado) => {
+    expect(deveDescartarAChave(resultado)).toBe(true)
+  })
+
+  it.each<ResultadoEnvio>([
+    { tipo: 'em_processamento', retryAfterSegundos: 2 },
+    { tipo: 'gateway_indisponivel', retryAfterSegundos: 5 },
+    { tipo: 'falha_de_rede' },
+    { tipo: 'erro_inesperado', status: 500, codigo: 'ERRO_INTERNO' },
+  ])('$tipo (temporário) mantém a chave', (resultado) => {
+    expect(deveDescartarAChave(resultado)).toBe(false)
   })
 })

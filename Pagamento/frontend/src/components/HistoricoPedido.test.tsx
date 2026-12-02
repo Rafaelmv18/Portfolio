@@ -75,6 +75,17 @@ describe('HistoricoPedido', () => {
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
 
+  it('selo de replay: quantas vezes o pagamento foi devolvido de novo, sem nova cobrança', async () => {
+    const listar = listarQueDevolve([pagamento({ id: 'aaaaaaaa-1' }), pagamento({ id: 'bbbbbbbb-2' })])
+
+    render(<HistoricoPedido pedidoId="PED-1001" versao={0} listar={listar} replays={{ 'bbbbbbbb-2': 2 }} />)
+
+    await screen.findByText('2 pagamentos neste pedido')
+    const [primeiro, segundo] = screen.getAllByRole('listitem')
+    expect(primeiro).not.toHaveTextContent('reaproveitado')
+    expect(segundo).toHaveTextContent('↺ reaproveitado 2x (sem nova cobrança)')
+  })
+
   it('falha ao carregar', async () => {
     render(<HistoricoPedido pedidoId="PED-1001" versao={0} listar={listarQueDevolve(null)} />)
 

@@ -7,6 +7,11 @@ interface Props {
   pedidoId: string
   /** Muda a cada pagamento que termina: sinal para recarregar a lista. */
   versao: number
+  /**
+   * Quantas vezes cada pagamento (por id) voltou como REPLAY nesta aba. O backend não conta isso:
+   * vem da linha do tempo, então some num F5 ou num novo pedido.
+   */
+  replays?: Record<string, number>
   /** Trocável nos testes. */
   listar?: typeof listarPagamentos
 }
@@ -18,7 +23,7 @@ const NOME_DO_STATUS: Record<StatusPagamento, string> = { APROVADO: 'Aprovado', 
  * Os pagamentos que o BACKEND gravou para o pedido. É a prova da demo: com idempotência, um
  * pagamento só; no "jeito errado", mais de um aprovado (cobrança repetida).
  */
-export function HistoricoPedido({ pedidoId, versao, listar = listarPagamentos }: Props) {
+export function HistoricoPedido({ pedidoId, versao, replays = {}, listar = listarPagamentos }: Props) {
   // undefined = carregando; null = falhou
   const [pagamentos, setPagamentos] = useState<Pagamento[] | null | undefined>(undefined)
 
@@ -55,16 +60,24 @@ export function HistoricoPedido({ pedidoId, versao, listar = listarPagamentos }:
           </p>
           <ul className="space-y-2 text-sm">
             {pagamentos.map((p) => (
-              <li key={p.id} className="flex items-center justify-between rounded-lg bg-slate-50 px-3 py-2">
-                <span>
-                  {centavosParaReais(p.valor_centavos)} · {NOME_DO_METODO[p.metodo]}
-                  <span className="ml-2 font-mono text-xs text-slate-500" title={p.id}>
-                    {p.id.slice(0, 8)}…
+              <li key={p.id} className="rounded-lg bg-slate-50 px-3 py-2">
+                <div className="flex items-center justify-between">
+                  <span>
+                    {centavosParaReais(p.valor_centavos)} · {NOME_DO_METODO[p.metodo]}
+                    <span className="ml-2 font-mono text-xs text-slate-500" title={p.id}>
+                      {p.id.slice(0, 8)}…
+                    </span>
                   </span>
-                </span>
-                <span className={p.status === 'APROVADO' ? 'text-emerald-700' : 'text-red-700'}>
-                  {NOME_DO_STATUS[p.status]}
-                </span>
+                  <span className={p.status === 'APROVADO' ? 'text-emerald-700' : 'text-red-700'}>
+                    {NOME_DO_STATUS[p.status]}
+                  </span>
+                </div>
+                {replays[p.id] > 0 && (
+                  // Mesmo pagamento devolvido de novo (mesma chave): uma cobrança só.
+                  <p className="mt-1 text-xs text-emerald-700">
+                    ↺ reaproveitado {replays[p.id]}x (sem nova cobrança)
+                  </p>
+                )}
               </li>
             ))}
           </ul>

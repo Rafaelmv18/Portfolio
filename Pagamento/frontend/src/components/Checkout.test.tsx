@@ -69,9 +69,9 @@ describe('Checkout', () => {
     expect(botaoPagar()).toBeDisabled()
     expect(botaoPagar()).toHaveTextContent('Processando…')
 
-    responder({ tipo: 'aprovado', pagamento: PAGAMENTO, replay: false })
+    responder({ tipo: 'recusado', pagamento: { ...PAGAMENTO, status: 'RECUSADO', motivo_recusa: 'saldo insuficiente' }, replay: false })
 
-    expect(await screen.findByText('Pagamento aprovado')).toBeInTheDocument()
+    expect(await screen.findByText('Pagamento recusado: saldo insuficiente')).toBeInTheDocument()
     expect(botaoPagar()).toBeEnabled()
     expect(botaoPagar()).toHaveTextContent('Pagar')
   })
@@ -171,6 +171,25 @@ describe('Checkout', () => {
 
     await usuario.click(screen.getByRole('button', { name: 'Forçar timeout' }))
     expect(campoValor()).toHaveValue('159,03')
+  })
+
+  // ---------- pagar de novo ----------
+
+  it('depois de aprovado, dá para clicar de novo (quem impede a cobrança é a mesma chave → replay)', async () => {
+    const pagar = vi
+      .fn()
+      .mockResolvedValueOnce({ tipo: 'aprovado', pagamento: PAGAMENTO, replay: false })
+      .mockResolvedValueOnce({ tipo: 'aprovado', pagamento: PAGAMENTO, replay: true })
+    const usuario = renderizar(pagar)
+
+    await usuario.click(botaoPagar())
+    await screen.findByText('Pagamento aprovado')
+    expect(botaoPagar()).toBeEnabled()
+
+    await usuario.click(botaoPagar())
+
+    expect(await screen.findByText(/resposta recuperada de uma tentativa anterior/i)).toBeInTheDocument()
+    expect(pagar).toHaveBeenCalledTimes(2)
   })
 
   it('mostra o pedido recebido e avisa quando a pessoa pede um novo', async () => {
