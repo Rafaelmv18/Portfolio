@@ -13,4 +13,6 @@ RUN chmod +x /usr/local/bin/entrypoint.sh
 
 EXPOSE 8000
 ENTRYPOINT ["entrypoint.sh"]
-CMD ["php", "artisan", "serve", "--host=0.0.0.0", "--port=8000"]
+# --no-reload: sem ele, o Laravel ignora PHP_CLI_SERVER_WORKERS (docker-compose.yml) e sobe um
+# processo só. O custo: mudar o .env exige reiniciar o container.
+CMD ["php", "artisan", "serve", "--host=0.0.0.0", "--port=8000", "--no-reload"]

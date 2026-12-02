@@ -87,7 +87,7 @@ class ConsultarPagamentoTest extends TestCase
         $this->getJson('/api/pagamentos')
             ->assertStatus(422)
             ->assertJson(['codigo' => 'DADOS_INVALIDOS'])
-            ->assertJsonStructure(['campos' => ['pedido_id']]);
+            ->assertJsonPath('campos.pedido_id', ['Informe o pedido.']);
     }
 
     // ---------- leitura não passa pela idempotência ----------

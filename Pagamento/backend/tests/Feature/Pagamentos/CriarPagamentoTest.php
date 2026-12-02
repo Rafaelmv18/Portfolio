@@ -256,21 +256,25 @@ class CriarPagamentoTest extends TestCase
 
     // ---------- validação do corpo ----------
 
-    /** Cada caso: [corpo inválido, campo que deve aparecer em "campos"]. */
+    /**
+     * Cada caso: [corpo inválido, campo que deve aparecer em "campos", mensagem esperada].
+     * As mensagens vão direto para a tela do usuário: em português e falando de reais, não de centavos.
+     */
     public static function corposInvalidos(): array
     {
         return [
-            'valor zero' => [[...self::CORPO, 'valor_centavos' => 0], 'valor_centavos'],
-            'valor negativo' => [[...self::CORPO, 'valor_centavos' => -500], 'valor_centavos'],
-            'valor que não é inteiro' => [[...self::CORPO, 'valor_centavos' => 'abc'], 'valor_centavos'],
-            'método desconhecido' => [[...self::CORPO, 'metodo' => 'DINHEIRO'], 'metodo'],
-            'sem pedido_id' => [array_diff_key(self::CORPO, ['pedido_id' => true]), 'pedido_id'],
-            'pedido_id longo demais' => [[...self::CORPO, 'pedido_id' => str_repeat('X', 51)], 'pedido_id'],
+            'valor zero' => [[...self::CORPO, 'valor_centavos' => 0], 'valor_centavos', 'O valor deve ser de pelo menos R$ 0,01.'],
+            'valor negativo' => [[...self::CORPO, 'valor_centavos' => -500], 'valor_centavos', 'O valor deve ser de pelo menos R$ 0,01.'],
+            'valor que não é inteiro' => [[...self::CORPO, 'valor_centavos' => 'abc'], 'valor_centavos', 'O valor deve ser um número inteiro de centavos.'],
+            'sem valor' => [array_diff_key(self::CORPO, ['valor_centavos' => true]), 'valor_centavos', 'O valor é obrigatório.'],
+            'método desconhecido' => [[...self::CORPO, 'metodo' => 'DINHEIRO'], 'metodo', 'Escolha um método válido: PIX, cartão ou boleto.'],
+            'sem pedido_id' => [array_diff_key(self::CORPO, ['pedido_id' => true]), 'pedido_id', 'Informe o pedido.'],
+            'pedido_id longo demais' => [[...self::CORPO, 'pedido_id' => str_repeat('X', 51)], 'pedido_id', 'O pedido deve ter no máximo 50 caracteres.'],
         ];
     }
 
     #[DataProvider('corposInvalidos')]
-    public function test_corpo_invalido_responde_422_sem_chamar_o_gateway(array $corpo, string $campo): void
+    public function test_corpo_invalido_responde_422_sem_chamar_o_gateway(array $corpo, string $campo, string $mensagem): void
     {
         $chave = (string) Str::uuid();
 
@@ -278,7 +282,7 @@ class CriarPagamentoTest extends TestCase
 
         $resposta->assertStatus(422)
             ->assertJson(['codigo' => 'DADOS_INVALIDOS', 'erro' => 'Dados inválidos.'])
-            ->assertJsonStructure(['campos' => [$campo]]);
+            ->assertJsonPath("campos.{$campo}", [$mensagem]);
 
         // O mais importante: validar ANTES de cobrar. O gateway nem foi chamado.
         $this->assertSame(0, $this->gateway()->totalDeChamadas());
