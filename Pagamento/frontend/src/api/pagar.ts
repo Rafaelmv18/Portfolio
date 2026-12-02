@@ -4,7 +4,7 @@ import { enviarPagamento } from './enviarPagamento'
 import type { CorpoPagamento, ResultadoEnvio } from './tipos'
 
 /** 1 envio + até 3 retries. */
-const MAXIMO_DE_TENTATIVAS = 4
+export const MAXIMO_DE_TENTATIVAS = 4
 
 /** O que aconteceu em cada passo do pagamento (alimenta a linha do tempo da tela). */
 export type EventoPagamento =
