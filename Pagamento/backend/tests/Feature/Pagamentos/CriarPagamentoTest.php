@@ -236,7 +236,12 @@ class CriarPagamentoTest extends TestCase
 
         // O Laravel transforma a exceção em 500, e o middleware trata QUALQUER 5xx como temporário:
         // a chave é apagada em vez de ficar presa em PROCESSANDO para sempre.
-        $primeira->assertStatus(500);
+        // O 500 sai pelo handler genérico (bootstrap/app.php), sem a mensagem da exceção.
+        $primeira->assertStatus(500)
+            ->assertExactJson([
+                'codigo' => 'ERRO_INTERNO',
+                'erro' => 'Erro interno. Tente novamente mais tarde.',
+            ]);
         $this->assertDatabaseCount('requisicoes_idempotentes', 0);
         $this->assertDatabaseCount('pagamentos', 0);
 
@@ -401,7 +406,69 @@ class CriarPagamentoTest extends TestCase
         $this->assertDatabaseCount('pagamentos', 0);
     }
 
+    // ---------- depois que a limpeza apagou a chave (expirada) ----------
+    // O middleware não conhece mais a chave nem o hash do corpo. Quem protege agora é o
+    // ProcessarPagamento, comparando com o pagamento que ficou gravado com essa chave.
+
+    public function test_chave_apagada_pela_limpeza_e_mesmo_corpo_devolve_o_mesmo_pagamento_sem_cobrar(): void
+    {
+        $chave = (string) Str::uuid();
+        $primeira = $this->postJson('/api/pagamentos', self::CORPO, ['Idempotency-Key' => $chave]);
+        $this->apagarChaveComoALimpeza($chave);
+
+        $retry = $this->postJson('/api/pagamentos', self::CORPO, ['Idempotency-Key' => $chave]);
+
+        $retry->assertStatus(201)->assertJson(['id' => $primeira->json('id'), 'status' => 'APROVADO']);
+        $this->assertSame(1, $this->gateway()->totalDeChamadas()); // só a primeira foi ao gateway
+        $this->assertDatabaseCount('pagamentos', 1);
+    }
+
+    #[DataProvider('corposDiferentes')]
+    public function test_chave_apagada_pela_limpeza_com_outro_corpo_responde_422_sem_chamar_o_gateway(
+        array $outroCorpo,
+        string $campo,
+    ): void {
+        $chave = (string) Str::uuid();
+        $this->postJson('/api/pagamentos', self::CORPO, ['Idempotency-Key' => $chave]);
+        $this->apagarChaveComoALimpeza($chave);
+        Log::spy();
+
+        $resposta = $this->postJson('/api/pagamentos', $outroCorpo, ['Idempotency-Key' => $chave]);
+
+        // A MESMA resposta que o middleware dá nas primeiras 24h: o comportamento não muda
+        // só porque a chave expirou.
+        $resposta->assertStatus(422)
+            ->assertExactJson([
+                'codigo' => 'CHAVE_REUTILIZADA',
+                'erro' => 'Requisição inválida para esta Idempotency-Key.',
+            ]);
+        $this->assertSame(1, $this->gateway()->totalDeChamadas());
+        $this->assertDatabaseCount('pagamentos', 1);
+        $this->assertDatabaseHas('requisicoes_idempotentes', ['chave' => $chave, 'status' => 'FALHOU']);
+
+        // Para dentro (log): qual chave e QUAL campo mudou.
+        Log::shouldHaveReceived('warning')->once()->withArgs(
+            fn (string $mensagem, array $contexto) => $contexto['chave'] === $chave
+                && $contexto['campos_diferentes'] === [$campo],
+        );
+    }
+
+    public static function corposDiferentes(): array
+    {
+        return [
+            'outro pedido' => [array_merge(self::CORPO, ['pedido_id' => 'PED-2002']), 'pedido_id'],
+            'outro valor' => [array_merge(self::CORPO, ['valor_centavos' => 999]), 'valor_centavos'],
+            'outro método' => [array_merge(self::CORPO, ['metodo' => 'CARTAO']), 'metodo'],
+        ];
+    }
+
     // ---------- ajudantes ----------
+
+    /** Faz o que o comando de limpeza fará com uma chave expirada: apaga a linha dela. */
+    private function apagarChaveComoALimpeza(string $chave): void
+    {
+        DB::table('requisicoes_idempotentes')->where('chave', $chave)->delete();
+    }
 
     /** Grava uma chave PROCESSANDO "agora", como se uma requisição com esse corpo tivesse começado. */
     private function chaveEmProcessamento(array $corpo): string

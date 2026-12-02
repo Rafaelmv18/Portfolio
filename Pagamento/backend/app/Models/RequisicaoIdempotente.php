@@ -48,10 +48,4 @@ class RequisicaoIdempotente extends Model
     {
         return $this->hasOne(Pagamento::class, 'chave_idempotente', 'chave');
     }
-
-    /** O estorno criado por esta chave (se ela foi usada em POST /api/pagamentos/{id}/estornos). */
-    public function estorno(): HasOne
-    {
-        return $this->hasOne(Estorno::class, 'chave_idempotente', 'chave');
-    }
 }

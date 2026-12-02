@@ -5,7 +5,6 @@ namespace Tests\Feature\Models;
 use App\Enums\MetodoPagamento;
 use App\Enums\StatusPagamento;
 use App\Enums\StatusRequisicao;
-use App\Models\Estorno;
 use App\Models\Pagamento;
 use App\Models\RequisicaoIdempotente;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -67,25 +66,6 @@ class ModelsTest extends TestCase
         $this->assertTrue($pagamento->requisicao->is($requisicao));
     }
 
-    public function test_pagamento_tem_varios_estornos(): void
-    {
-        $pagamento = $this->criarPagamento();
-        $primeiro = $this->criarEstorno($pagamento, 3000);
-        $segundo = $this->criarEstorno($pagamento, 2000);
-
-        $this->assertCount(2, $pagamento->estornos);
-        $this->assertTrue($primeiro->pagamento->is($pagamento));
-        $this->assertSame(2000, $segundo->fresh()->valor_centavos);
-    }
-
-    public function test_estorno_conhece_a_propria_requisicao(): void
-    {
-        $estorno = $this->criarEstorno($this->criarPagamento(), 1000);
-
-        $this->assertInstanceOf(RequisicaoIdempotente::class, $estorno->requisicao);
-        $this->assertTrue($estorno->requisicao->estorno->is($estorno));
-    }
-
     // ---------- ajudantes ----------
 
     private function criarRequisicao(?string $chave = null, array $dados = []): RequisicaoIdempotente
@@ -106,15 +86,6 @@ class ModelsTest extends TestCase
             'valor_centavos' => 15990,
             'metodo' => MetodoPagamento::Cartao,
             'status' => StatusPagamento::Aprovado,
-        ]);
-    }
-
-    private function criarEstorno(Pagamento $pagamento, int $valorCentavos): Estorno
-    {
-        return Estorno::create([
-            'chave_idempotente' => $this->criarRequisicao(dados: ['endpoint' => 'POST /api/pagamentos/{id}/estornos'])->chave,
-            'pagamento_id' => $pagamento->id,
-            'valor_centavos' => $valorCentavos,
         ]);
     }
 }

@@ -48,7 +48,7 @@ class ConcorrenciaPagamentoTest extends TestCase
         // O DatabaseTruncation limpa ANTES de cada teste; limpamos também DEPOIS, para não
         // deixar linhas para os testes com RefreshDatabase que rodam em seguida.
         $this->beforeApplicationDestroyed(function () {
-            DB::statement('TRUNCATE requisicoes_idempotentes, pagamentos, estornos CASCADE');
+            DB::statement('TRUNCATE requisicoes_idempotentes, pagamentos CASCADE');
             File::deleteDirectory($this->pasta);
         });
     }

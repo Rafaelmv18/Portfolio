@@ -9,9 +9,11 @@ use App\Http\Requests\CriarPagamentoRequest;
 use App\Http\Requests\ListarPagamentosRequest;
 use App\Http\Resources\PagamentoResource;
 use App\Models\Pagamento;
+use App\Services\ChaveReutilizada;
 use App\Services\ProcessarPagamento;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
+use Illuminate\Support\Facades\Log;
 
 /**
  * Só traduz HTTP ↔ serviço: lê a requisição, chama o serviço e monta a resposta.
@@ -35,6 +37,17 @@ class PagamentoController extends Controller
                 'codigo' => 'GATEWAY_INDISPONIVEL',
                 'erro' => 'Serviço de pagamento indisponível. Tente novamente com a mesma Idempotency-Key.',
             ], 503)->header('Retry-After', '5');
+        } catch (ChaveReutilizada $e) {
+            // Mesma resposta e mesmo log do middleware (que cobre as primeiras 24h). Detalhes só no log.
+            Log::warning('Idempotency-Key reutilizada com outro corpo', [
+                'chave' => $e->chave,
+                'campos_diferentes' => $e->camposDiferentes,
+            ]);
+
+            return response()->json([
+                'codigo' => 'CHAVE_REUTILIZADA',
+                'erro' => 'Requisição inválida para esta Idempotency-Key.',
+            ], 422);
         }
 
         $formatado = PagamentoResource::make($pagamento)->resolve($request);
