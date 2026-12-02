@@ -1,4 +1,5 @@
 import { render, screen } from '@testing-library/react'
+import type { ComponentProps } from 'react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { OpcoesPagar, pagar as pagarDeVerdade } from '../api/pagar'
@@ -34,9 +35,8 @@ function pagarControlado() {
 /** Um `pagar` falso que já responde na hora. */
 const pagarQueResponde = (resultado: ResultadoEnvio) => vi.fn(async () => resultado)
 
-function renderizar(pagar: typeof pagarDeVerdade) {
-  let n = 1000
-  render(<Checkout pagar={pagar} gerarPedido={() => `PED-${++n}`} />)
+function renderizar(pagar: typeof pagarDeVerdade, extras: Partial<ComponentProps<typeof Checkout>> = {}) {
+  render(<Checkout pagar={pagar} pedidoId="PED-1001" aoNovoPedido={vi.fn()} {...extras} />)
   return userEvent.setup()
 }
 
@@ -173,12 +173,70 @@ describe('Checkout', () => {
     expect(campoValor()).toHaveValue('159,03')
   })
 
-  it('"Novo pedido" troca o número do pedido', async () => {
-    const usuario = renderizar(pagarControlado().pagar)
+  it('mostra o pedido recebido e avisa quando a pessoa pede um novo', async () => {
+    const aoNovoPedido = vi.fn()
+    const usuario = renderizar(pagarControlado().pagar, { aoNovoPedido })
     expect(screen.getByText('PED-1001')).toBeInTheDocument()
 
     await usuario.click(screen.getByRole('button', { name: 'Novo pedido' }))
 
-    expect(screen.getByText('PED-1002')).toBeInTheDocument()
+    expect(aoNovoPedido).toHaveBeenCalledOnce()
+  })
+
+  // ---------- opções da demonstração ----------
+
+  it('repassa ao pagar as simulações ligadas no painel', async () => {
+    const { pagar, chamadas } = pagarControlado()
+    const usuario = renderizar(pagar, {
+      opcoesDemo: { perderResposta: true, chaveNovaACadaRetry: true, cliqueDuplo: false },
+    })
+
+    await usuario.click(botaoPagar())
+
+    expect(chamadas[0].opcoes).toMatchObject({ perderResposta: true, chaveNovaACadaRetry: true })
+  })
+
+  it('clique duplo: um clique dispara DUAS chamadas ao mesmo tempo, com o mesmo corpo', async () => {
+    const { pagar, chamadas } = pagarControlado()
+    const usuario = renderizar(pagar, {
+      opcoesDemo: { perderResposta: false, chaveNovaACadaRetry: false, cliqueDuplo: true },
+    })
+
+    await usuario.click(botaoPagar())
+
+    // As duas saíram antes de qualquer resposta (o pagar controlado ainda não respondeu).
+    expect(pagar).toHaveBeenCalledTimes(2)
+    expect(chamadas[0].corpo).toEqual(chamadas[1].corpo)
+  })
+
+  it('repassa os eventos do pagar, marcando de qual requisição vieram no clique duplo', async () => {
+    const { pagar, chamadas } = pagarControlado()
+    const aoAcontecer = vi.fn()
+    const usuario = renderizar(pagar, {
+      opcoesDemo: { perderResposta: false, chaveNovaACadaRetry: false, cliqueDuplo: true },
+      aoAcontecer,
+    })
+    await usuario.click(botaoPagar())
+
+    const evento = { tipo: 'tentativa', numero: 1, chave: 'k', resultado: { tipo: 'falha_de_rede' }, simulado: false } as const
+    chamadas[0].opcoes?.aoAcontecer?.(evento)
+    chamadas[1].opcoes?.aoAcontecer?.(evento)
+
+    expect(aoAcontecer.mock.calls).toEqual([
+      [evento, 'A'],
+      [evento, 'B'],
+    ])
+  })
+
+  it('sem clique duplo, os eventos vêm sem marca de requisição', async () => {
+    const { pagar, chamadas } = pagarControlado()
+    const aoAcontecer = vi.fn()
+    const usuario = renderizar(pagar, { aoAcontecer })
+    await usuario.click(botaoPagar())
+
+    const evento = { tipo: 'tentativa', numero: 1, chave: 'k', resultado: { tipo: 'falha_de_rede' }, simulado: false } as const
+    chamadas[0].opcoes?.aoAcontecer?.(evento)
+
+    expect(aoAcontecer).toHaveBeenCalledWith(evento, null)
   })
 })

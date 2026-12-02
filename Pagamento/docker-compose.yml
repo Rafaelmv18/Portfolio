@@ -24,6 +24,11 @@ services:
       - ./backend:/var/www
     ports:
       - "8000:8000"
+    environment:
+      # O `artisan serve` atende UMA requisição por vez por padrão. Com 4 workers, requisições
+      # simultâneas (ex.: o clique duplo da demo) são processadas em paralelo e se cruzam de
+      # verdade: a segunda recebe 409 EM_PROCESSAMENTO enquanto a primeira ainda roda.
+      PHP_CLI_SERVER_WORKERS: 4
     depends_on:
       db:
         condition: service_healthy

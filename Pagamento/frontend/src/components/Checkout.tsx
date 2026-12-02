@@ -1,12 +1,23 @@
 import { useState, type FormEvent } from 'react'
-import { MAXIMO_DE_TENTATIVAS, pagar as pagarDeVerdade } from '../api/pagar'
-import type { ErrosPorCampo, MetodoPagamento, ResultadoEnvio } from '../api/tipos'
+import { MAXIMO_DE_TENTATIVAS, pagar as pagarDeVerdade, type EventoPagamento } from '../api/pagar'
+import type { CorpoPagamento, ErrosPorCampo, MetodoPagamento, ResultadoEnvio } from '../api/tipos'
 import { reaisParaCentavos, trocarCentavos } from '../utils/dinheiro'
+import { OPCOES_DEMO_DESLIGADAS, type OpcoesDemo } from '../demo/opcoesDemo'
+
+/** No clique duplo, de qual das duas requisições veio o evento (null = clique normal). */
+export type Requisicao = 'A' | 'B' | null
 
 interface Props {
+  pedidoId: string
+  aoNovoPedido: () => void
+  /** Simulações ligadas no painel da demonstração. */
+  opcoesDemo?: OpcoesDemo
+  /** Cada tentativa/consulta do pagar, para a linha do tempo. */
+  aoAcontecer?: (evento: EventoPagamento, requisicao: Requisicao) => void
+  /** Chamado quando o pagamento termina (para atualizar o histórico do pedido). */
+  aoTerminar?: () => void
   /** Trocável nos testes (por padrão, o pagar de verdade, com retry e idempotência). */
   pagar?: typeof pagarDeVerdade
-  gerarPedido?: () => string
 }
 
 const METODOS: Array<{ valor: MetodoPagamento; rotulo: string }> = [
@@ -15,13 +26,14 @@ const METODOS: Array<{ valor: MetodoPagamento; rotulo: string }> = [
   { valor: 'BOLETO', rotulo: 'Boleto' },
 ]
 
-/** Um pedido fictício: PED- + 4 dígitos. */
-function pedidoAleatorio(): string {
-  return `PED-${Math.floor(1000 + Math.random() * 9000)}`
-}
-
-export function Checkout({ pagar = pagarDeVerdade, gerarPedido = pedidoAleatorio }: Props) {
-  const [pedidoId, setPedidoId] = useState(gerarPedido)
+export function Checkout({
+  pedidoId,
+  aoNovoPedido,
+  opcoesDemo = OPCOES_DEMO_DESLIGADAS,
+  aoAcontecer,
+  aoTerminar,
+  pagar = pagarDeVerdade,
+}: Props) {
   const [valor, setValor] = useState('159,90')
   const [metodo, setMetodo] = useState<MetodoPagamento>('PIX')
   const [enviando, setEnviando] = useState(false)
@@ -36,18 +48,31 @@ export function Checkout({ pagar = pagarDeVerdade, gerarPedido = pedidoAleatorio
     setResultado(null)
 
     // A validação fica no backend: aqui só convertemos (texto inválido vira NaN e o 422 mostra o erro).
-    const final = await pagar(
-      { pedido_id: pedidoId, valor_centavos: reaisParaCentavos(valor), metodo },
-      { aoEsperar: (segundos, tentativa) => setEspera({ segundos, tentativa }) },
-    )
+    const corpo: CorpoPagamento = { pedido_id: pedidoId, valor_centavos: reaisParaCentavos(valor), metodo }
+
+    const pagarComo = (requisicao: Requisicao) =>
+      pagar(corpo, {
+        perderResposta: opcoesDemo.perderResposta,
+        chaveNovaACadaRetry: opcoesDemo.chaveNovaACadaRetry,
+        aoEsperar: (segundos, tentativa) => setEspera({ segundos, tentativa }),
+        aoAcontecer: (evento) => aoAcontecer?.(evento, requisicao),
+      })
+
+    // Clique duplo: as duas chamadas saem juntas, antes de qualquer resposta. Como o corpo é o
+    // mesmo, as duas pegam a MESMA chave (ela fica no sessionStorage assim que a 1ª começa).
+    // A tela mostra o resultado da A; o da B aparece na linha do tempo.
+    const [final] = opcoesDemo.cliqueDuplo
+      ? await Promise.all([pagarComo('A'), pagarComo('B')])
+      : [await pagarComo(null)]
 
     setEspera(null)
     setResultado(final)
     setEnviando(false)
+    aoTerminar?.()
   }
 
   function novoPedido() {
-    setPedidoId(gerarPedido())
+    aoNovoPedido()
     setResultado(null)
   }
 

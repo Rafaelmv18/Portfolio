@@ -300,9 +300,14 @@ Sobem quatro containers:
 | Serviço | O que faz |
 |---|---|
 | `db` | PostgreSQL |
-| `backend` | a API (`php artisan serve`) |
+| `backend` | a API (`php artisan serve`, com 4 workers para atender requisições em paralelo) |
 | `scheduler` | roda os agendamentos (`php artisan schedule:work`), como a limpeza das chaves expiradas |
 | `frontend` | o React no servidor do Vite; na primeira execução, roda `npm install` |
+
+Por padrão, o `php artisan serve` atende **uma requisição por vez**: duas requisições simultâneas
+com a mesma chave nunca se cruzariam. Com `PHP_CLI_SERVER_WORKERS=4` (e `--no-reload`, sem o qual o
+Laravel ignora a variável), elas rodam em paralelo de verdade, e a segunda recebe `409`. O custo do
+`--no-reload`: mudar o `.env` exige reiniciar o container.
 
 O `scheduler` só sobe depois que o backend fica **saudável** (healthcheck na rota `/up`), porque é o
 backend que instala as dependências e roda as migrations. Se os dois fizessem isso ao mesmo tempo,
