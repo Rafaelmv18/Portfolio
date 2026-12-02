@@ -27,6 +27,28 @@ services:
     depends_on:
       db:
         condition: service_healthy
+    # Saudável = o Laravel responde na rota /up (já com dependências, .env e migrations prontos).
+    # 127.0.0.1, e não localhost: no container, localhost resolve para o IPv6 (::1) e o
+    # `artisan serve` só escuta no IPv4.
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8000/up || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 60
+      start_period: 10s
+
+  # Roda os agendamentos (routes/console.php), ex.: a limpeza das chaves expiradas de hora em hora.
+  scheduler:
+    build: ./docker/php
+    volumes:
+      - ./backend:/var/www
+    # Pula o entrypoint (composer install, migrate): quem prepara o projeto é o backend. Se os dois
+    # fizessem isso ao mesmo tempo, instalariam no mesmo vendor/ e migrariam em paralelo.
+    entrypoint: ["php", "artisan", "schedule:work"]
+    command: []
+    depends_on:
+      backend:
+        condition: service_healthy
 
 volumes:
   pgdata:

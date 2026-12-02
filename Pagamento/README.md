@@ -85,6 +85,29 @@ Se a chave for retomada depois de o pagamento já ter sido gravado, ou se a linh
 `pedido_id`, `valor_centavos` e `metodo`, devolve esse pagamento em vez de gravar outro. Com algum
 campo diferente, responde `422 CHAVE_REUTILIZADA`, como o middleware faria.
 
+### Expiração e limpeza das chaves
+
+A chave só precisa existir enquanto o cliente pode reenviar a requisição. Cada linha de
+`requisicoes_idempotentes` nasce com `expira_em` = criação + 24h, e o comando
+`idempotencia:limpar-expiradas` apaga as vencidas. Ele roda **de hora em hora** pelo serviço
+`scheduler` do Docker (`php artisan schedule:work`), com `withoutOverlapping`, para que uma limpeza
+lenta não comece por cima da outra.
+
+O pagamento não é afetado: ele guarda o valor da chave e não tem FK para essa tabela. Se a mesma chave
+voltar depois da limpeza, a proteção continua em mais duas camadas:
+
+| Camada | Vale por quanto tempo | O que faz |
+|---|---|---|
+| Middleware (`requisicoes_idempotentes`) | 24h | devolve a resposta guardada, ou `422` se o corpo mudou |
+| `ProcessarPagamento` | sempre | acha o pagamento pela chave: devolve ele, ou `422` se `pedido_id`, `valor_centavos` ou `metodo` mudaram |
+| `UNIQUE` em `pagamentos.chave_idempotente` | sempre | o banco recusa um segundo pagamento com a mesma chave |
+
+Para rodar a limpeza na mão:
+
+```bash
+docker compose exec backend php artisan idempotencia:limpar-expiradas
+```
+
 ### Cenários
 
 | Cenário | O que acontece |
@@ -95,6 +118,7 @@ campo diferente, responde `422 CHAVE_REUTILIZADA`, como o middleware faria.
 | Timeout no gateway | `503`, chave liberada → o retry aprova sem cobrar duas vezes |
 | O servidor caiu no meio do pagamento | depois de 5 min, o retry retoma a chave travada |
 | Mesma chave com outro valor | `422 CHAVE_REUTILIZADA` |
+| Mesma chave dias depois (já apagada pela limpeza) | mesmo corpo → o mesmo pagamento, sem cobrar; corpo diferente → `422 CHAVE_REUTILIZADA` |
 
 ## API
 
@@ -267,6 +291,18 @@ docker compose logs -f backend
 Quando aparecer `Server running on [http://0.0.0.0:8000]`, a API está disponível em
 **http://localhost:8000**.
 
+Sobem três containers:
+
+| Serviço | O que faz |
+|---|---|
+| `db` | PostgreSQL |
+| `backend` | a API (`php artisan serve`) |
+| `scheduler` | roda os agendamentos (`php artisan schedule:work`), como a limpeza das chaves expiradas |
+
+O `scheduler` só sobe depois que o backend fica **saudável** (healthcheck na rota `/up`), porque é o
+backend que instala as dependências e roda as migrations. Se os dois fizessem isso ao mesmo tempo,
+instalariam na mesma pasta `vendor/` e migrariam em paralelo.
+
 ### 2. Rodar os testes
 
 ```bash
@@ -303,9 +339,11 @@ chamado, quantas cobranças fez, quantas linhas existem em `pagamentos` e o esta
 |---|---|
 | `Api/ErrosApiTest` | o formato genérico de erros: `405`, `429`, outros `4xx` e `500` sem vazar detalhes (mas registrado no log) |
 | `Banco/EstruturaBancoTest` | as regras do banco (PK, UNIQUE, CHECK, índice em `expira_em`), exigindo o código de erro certo do PostgreSQL, e que apagar uma chave não apaga o pagamento |
+| `Comandos/LimparChavesExpiradasTest` | a limpeza apaga só as chaves vencidas e mantém o pagamento que elas criaram |
+| `Comandos/AgendamentoTest` | a limpeza está agendada de hora em hora, sem sobreposição |
 | `Models/ModelsTest` | o mapeamento dos models: chave primária, UUID, conversão de campos e relacionamentos |
 | `Gateway/GatewayFakeTest` | o gateway simulado: aprova, recusa, timeout e nunca cobra a mesma chave duas vezes |
-| `Pagamentos/CriarPagamentoTest` | o `POST` de ponta a ponta: todos os códigos de resposta, replay, timeout, validação, chave em processamento e chave travada |
+| `Pagamentos/CriarPagamentoTest` | o `POST` de ponta a ponta: todos os códigos de resposta, replay, timeout, validação, chave em processamento, chave travada e chave já apagada pela limpeza |
 | `Pagamentos/ConcorrenciaPagamentoTest` | 10 processos em paralelo com a mesma chave: o gateway é chamado **uma vez só** |
 | `Pagamentos/ConsultarPagamentoTest` | as leituras de pagamento, e que os `GET` não exigem chave nem gravam nada |
 | `Requisicoes/ConsultarRequisicaoTest` | a consulta pela chave em cada estado |
@@ -351,6 +389,7 @@ e em cada commit e PR.
 Pagamento/
 ├── backend/                          # aplicação Laravel
 │   ├── app/
+│   │   ├── Console/Commands/         # LimparChavesExpiradas
 │   │   ├── Enums/                    # status e métodos de pagamento
 │   │   ├── Gateway/                  # interface GatewayPagamento + GatewayFake
 │   │   ├── Http/
@@ -362,7 +401,9 @@ Pagamento/
 │   │   └── Services/                 # ProcessarPagamento (regra de negócio)
 │   ├── bootstrap/app.php             # formato dos erros da API
 │   ├── database/migrations/
-│   ├── routes/api.php
+│   ├── routes/
+│   │   ├── api.php                   # rotas da API
+│   │   └── console.php               # agendamento da limpeza
 │   └── tests/Feature/
 ├── docker/
 │   ├── php/                          # Dockerfile e entrypoint do backend
