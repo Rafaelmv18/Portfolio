@@ -84,29 +84,6 @@ class EstruturaBancoTest extends TestCase
         $this->criarPagamento(['chave_idempotente' => $chave]);
     }
 
-    // ---------- estornos ----------
-
-    public function test_estorno_rejeita_valor_zero_ou_negativo(): void
-    {
-        $this->esperarViolacao(self::VIOLA_CHECK);
-        $this->criarEstorno(['valor_centavos' => -100]);
-    }
-
-    public function test_estorno_exige_pagamento_existente(): void
-    {
-        $this->esperarViolacao(self::VIOLA_FK);
-        $this->criarEstorno(['pagamento_id' => (string) Str::uuid()]);
-    }
-
-    public function test_uma_chave_gera_no_maximo_um_estorno(): void
-    {
-        $chave = $this->criarRequisicao();
-        $this->criarEstorno(['chave_idempotente' => $chave]);
-
-        $this->esperarViolacao(self::VIOLA_UNIQUE);
-        $this->criarEstorno(['chave_idempotente' => $chave]);
-    }
-
     // ---------- ajudantes ----------
 
     private function esperarViolacao(string $sqlstate): void
@@ -141,20 +118,6 @@ class EstruturaBancoTest extends TestCase
         ], $dados);
 
         DB::table('pagamentos')->insert($dados);
-
-        return $dados['id'];
-    }
-
-    private function criarEstorno(array $dados = []): string
-    {
-        $dados = array_merge([
-            'id' => (string) Str::uuid(),
-            'chave_idempotente' => $dados['chave_idempotente'] ?? $this->criarRequisicao(),
-            'pagamento_id' => $dados['pagamento_id'] ?? $this->criarPagamento(),
-            'valor_centavos' => 5000,
-        ], $dados);
-
-        DB::table('estornos')->insert($dados);
 
         return $dados['id'];
     }

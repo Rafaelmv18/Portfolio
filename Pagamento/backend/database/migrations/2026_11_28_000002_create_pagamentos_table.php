@@ -33,7 +33,7 @@ return new class extends Migration
         DB::statement("ALTER TABLE pagamentos ADD CONSTRAINT pagamentos_metodo_valido
             CHECK (metodo IN ('PIX', 'CARTAO', 'BOLETO'))");
         DB::statement("ALTER TABLE pagamentos ADD CONSTRAINT pagamentos_status_valido
-            CHECK (status IN ('APROVADO', 'RECUSADO', 'ESTORNADO', 'ESTORNADO_PARCIAL'))");
+            CHECK (status IN ('APROVADO', 'RECUSADO'))");
     }
 
     public function down(): void

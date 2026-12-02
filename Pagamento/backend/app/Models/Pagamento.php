@@ -7,7 +7,6 @@ use App\Enums\StatusPagamento;
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
-use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class Pagamento extends Model
 {
@@ -42,10 +41,5 @@ class Pagamento extends Model
     public function requisicao(): BelongsTo
     {
         return $this->belongsTo(RequisicaoIdempotente::class, 'chave_idempotente', 'chave');
-    }
-
-    public function estornos(): HasMany
-    {
-        return $this->hasMany(Estorno::class);
     }
 }

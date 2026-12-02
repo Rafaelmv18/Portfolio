@@ -13,7 +13,7 @@ use Illuminate\Support\Str;
 use Symfony\Component\HttpFoundation\Response;
 
 /**
- * Protege rotas que ALTERAM dados (pagamentos, estornos) com a Idempotency-Key.
+ * Protege rotas que ALTERAM dados (ex.: criar pagamento) com a Idempotency-Key.
  *
  * NA IDA (antes do controller):
  *   - exige a chave e que ela seja um UUID (400);
