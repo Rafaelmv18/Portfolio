@@ -179,6 +179,16 @@ que fazer) e uma mensagem neutra. Detalhes internos ficam só no log.
 { "codigo": "DADOS_INVALIDOS", "erro": "Dados inválidos.", "campos": { "valor_centavos": ["..."] } }
 ```
 
+Além dos códigos de cada rota, qualquer outro erro também sai nesse formato:
+
+| Status | `codigo` | Observação |
+|---|---|---|
+| `404` | `NAO_ENCONTRADO` | rota ou registro inexistente |
+| `405` | `METODO_NAO_PERMITIDO` | sem o header `Allow`, para não revelar os métodos aceitos |
+| `429` | `MUITAS_REQUISICOES` | mantém o `Retry-After` |
+| outro `4xx` | `REQUISICAO_INVALIDA` | mesmo status original |
+| `500` | `ERRO_INTERNO` | nunca mostra a mensagem da exceção nem o stack trace, **mesmo com `APP_DEBUG` ligado**; a exceção completa vai para o log |
+
 ## Gateway simulado
 
 Não há gateway real: o `GatewayFake` decide o resultado pelo **final do valor em centavos**, como os
@@ -286,6 +296,7 @@ chamado, quantas cobranças fez, quantas linhas existem em `pagamentos` e o esta
 
 | Arquivo | O que garante |
 |---|---|
+| `Api/ErrosApiTest` | o formato genérico de erros: `405`, `429`, outros `4xx` e `500` sem vazar detalhes (mas registrado no log) |
 | `Banco/EstruturaBancoTest` | as regras do banco (PK, UNIQUE, CHECK, FK), exigindo o código de erro certo do PostgreSQL |
 | `Models/ModelsTest` | o mapeamento dos models: chave primária, UUID, conversão de campos e relacionamentos |
 | `Gateway/GatewayFakeTest` | o gateway simulado: aprova, recusa, timeout e nunca cobra a mesma chave duas vezes |

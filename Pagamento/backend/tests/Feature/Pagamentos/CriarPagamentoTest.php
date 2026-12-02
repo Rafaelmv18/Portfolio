@@ -236,7 +236,12 @@ class CriarPagamentoTest extends TestCase
 
         // O Laravel transforma a exceção em 500, e o middleware trata QUALQUER 5xx como temporário:
         // a chave é apagada em vez de ficar presa em PROCESSANDO para sempre.
-        $primeira->assertStatus(500);
+        // O 500 sai pelo handler genérico (bootstrap/app.php), sem a mensagem da exceção.
+        $primeira->assertStatus(500)
+            ->assertExactJson([
+                'codigo' => 'ERRO_INTERNO',
+                'erro' => 'Erro interno. Tente novamente mais tarde.',
+            ]);
         $this->assertDatabaseCount('requisicoes_idempotentes', 0);
         $this->assertDatabaseCount('pagamentos', 0);
 
