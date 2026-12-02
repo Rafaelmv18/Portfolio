@@ -152,6 +152,22 @@ describe('pagar', () => {
     ])
   })
 
+  it('duas chamadas ao mesmo tempo (clique duplo): a que terminou primeiro NÃO faz a outra trocar de chave', async () => {
+    // A: 201 → encerra a tentativa (apaga a chave do storage).
+    // B: 409 → espera e repete. O retry da B precisa ir com a MESMA chave, e não com uma nova
+    // (que o servidor trataria como outro pagamento: cobrança dupla).
+    const fetchFalso = fetchEmSequencia(aprovado, emProcessamento, aprovadoReplay)
+
+    const [a, b] = await Promise.all([
+      pagar(CORPO, { ...opcoesBase, fetchFn: fetchFalso }),
+      pagar(CORPO, { ...opcoesBase, fetchFn: fetchFalso }),
+    ])
+
+    expect(chavesEnviadas(fetchFalso)).toEqual(['chave-1', 'chave-1', 'chave-1'])
+    expect(a).toMatchObject({ tipo: 'aprovado', replay: false })
+    expect(b).toMatchObject({ tipo: 'aprovado', replay: true })
+  })
+
   // ---------- consulta de segurança (tentativas esgotadas) ----------
 
   describe('quando as tentativas acabam, consulta a chave antes de desistir', () => {

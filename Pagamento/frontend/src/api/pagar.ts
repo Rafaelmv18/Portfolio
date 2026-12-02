@@ -53,13 +53,19 @@ export async function pagar(corpo: CorpoPagamento, opcoes: OpcoesPagar = {}): Pr
     esperar = esperarDeVerdade,
   } = opcoes
 
+  // A chave é escolhida UMA vez e fica fixa em todos os retries DESTA chamada. Reler o storage a
+  // cada retry seria um bug: no clique duplo, a outra chamada termina antes, encerra a tentativa
+  // (apaga a chave do storage) e o retry desta sairia com uma chave NOVA → cobrança dupla.
+  // O storage serve para o PRÓXIMO clique (e para o F5), não para os retries.
+  let chave = obterChave(corpo, { storage, gerarUuid })
+
   for (let tentativa = 1; ; tentativa++) {
     if (chaveNovaACadaRetry && tentativa > 1) {
-      encerrarTentativa({ storage }) // jeito errado: joga fora a chave da tentativa anterior
+      // Jeito errado (de propósito): joga fora a chave da tentativa anterior e gera outra.
+      encerrarTentativa({ storage })
+      chave = obterChave(corpo, { storage, gerarUuid })
     }
 
-    // Mesmo corpo + tentativa não encerrada → a mesma chave da vez anterior.
-    const chave = obterChave(corpo, { storage, gerarUuid })
     const simulado = perderResposta && tentativa === 1
     const resultado = await enviarPagamento(corpo, chave, simulado ? descartandoResposta(fetchFn) : fetchFn)
     aoAcontecer?.({ tipo: 'tentativa', numero: tentativa, chave, resultado, simulado })
