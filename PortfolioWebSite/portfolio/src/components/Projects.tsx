@@ -15,15 +15,16 @@ type Project = {
 };
 
 export default function Projects() {
+  // Ordem de relevância: os dois primeiros ficam na primeira linha do grid.
   const projects: Project[] = [
     {
-      title: "Spike Gym",
+      title: "Pagamentos com Idempotência",
       type: "Web / Full Stack",
       description:
-        "Sistema de gestão de academias em PHP e JavaScript. Alunos agendam aulas e renovam a matrícula; a administração controla cadastros e gera relatórios.",
-      image: "/site_academia.png",
-      github: "https://github.com/Rafaelmv18/Site_Academia",
-      techs: ["PHP", "JavaScript", "SQL", "CSS"],
+        "API de pagamentos que nunca cobra duas vezes: cada tentativa leva uma Idempotency-Key, e repeti-la devolve o resultado guardado. Uma tela de demonstração simula clique duplo e queda de rede, e um teste com 10 processos em paralelo comprova a concorrência.",
+      image: "/pagamento.png",
+      github: "https://github.com/Rafaelmv18/Portfolio/tree/main/Pagamento",
+      techs: ["Laravel", "React", "TypeScript", "PostgreSQL", "Docker"],
     },
     {
       title: "VELKOR Energy",
@@ -46,14 +47,13 @@ export default function Projects() {
       techs: ["React", "TypeScript", "Vite", "OpenMeteo API", "CSS"],
     },
     {
-      title: "Conversor de Moedas",
-      type: "Web",
+      title: "Spike Gym",
+      type: "Web / Full Stack",
       description:
-        "Consulta a cotação atual e converte valores entre moedas usando uma API de câmbio.",
-      image: "/conversor_moeda.png",
-      github:
-        "https://github.com/Rafaelmv18/Portfolio/tree/main/ConversorMoeda",
-      techs: ["JavaScript", "Exchange API", "CSS"],
+        "Sistema de gestão de academias em PHP e JavaScript. Alunos agendam aulas e renovam a matrícula; a administração controla cadastros e gera relatórios.",
+      image: "/site_academia.png",
+      github: "https://github.com/Rafaelmv18/Site_Academia",
+      techs: ["PHP", "JavaScript", "SQL", "CSS"],
     },
   ];
 
