@@ -1,0 +1,21 @@
+schema: spec-driven
+
+# Project context
+context: |
+  Escreva todos os artefatos (proposal, design, specs, tasks) em português do Brasil.
+  Projeto de portfólio: sistema de controle de estoque.
+  Stack: backend Laravel (API REST), frontend React, tudo rodando em Docker.
+  Foco técnico do portfólio: concorrência no controle de saldo — operações
+  simultâneas nunca podem deixar o saldo inconsistente ou negativo.
+  Projeto irmão (Pagamentos) teve foco em idempotência; aqui o foco é concorrência.
+  Desenvolvimento em TDD: o teste vem antes da implementação.
+
+# Per-artifact rules
+rules:
+  proposal:
+    - Sempre declarar explicitamente o que fica fora do escopo
+  design:
+    - Quando houver escolha de estratégia de concorrência, comparar as alternativas e justificar a escolhida
+  tasks:
+    - Cada task de implementação começa com a escrita do teste que falha (red → green → refactor)
+    - Tarefas pequenas, que caibam em uma sessão de trabalho
